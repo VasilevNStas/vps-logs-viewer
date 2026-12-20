@@ -60,6 +60,38 @@ shared/protocol/          схемы протокола UI↔core (план)
 fixtures/                 обезличенные примеры (план)
 ```
 
+## Работа с Git
+
+Ветка `main` защищена (правила действуют и для администраторов):
+
+- прямой push в `main` запрещён — изменения только через Pull Request;
+- force push и удаление ветки запрещены;
+- требуется линейная история (используется squash merge) и разрешение обсуждений;
+- обязательны проверки CI (`core (ubuntu-latest)`, `core (macos-latest)`, `core (windows-latest)`);
+- после merge ветка PR удаляется автоматически.
+
+Порядок работы:
+
+```bash
+git switch -c feature/<short-name> main
+# изменения
+cd core && go test ./... && go vet ./...
+
+git add <files>
+git commit -m "<краткое описание>"
+git push -u origin feature/<short-name>
+gh pr create --fill
+# дождаться CI, затем:
+gh pr merge --squash --delete-branch
+```
+
+Правила репозитория:
+
+- не коммитить `.opencode/`, `bin/`, реальные логи, снимки, ключи, IP/хосты серверов;
+- примеры логов — только обезличенные (`--redact`);
+- уязвимости сообщать приватно через GitHub Security Advisories (см. [SECURITY.md](SECURITY.md));
+- действия в GitHub Actions закреплены на полный SHA; `GITHUB_TOKEN` имеет права только на чтение.
+
 ## Безопасность
 
 - Ядро выполняет только фиксированный набор read-only команд по SSH.
