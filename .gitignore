@@ -1,0 +1,6 @@
+.opencode/
+bin/
+build/
+dist/
+*.out
+.DS_Store
