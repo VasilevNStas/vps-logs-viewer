@@ -108,7 +108,7 @@ fixtures/                 обезличенные примеры (план)
 - прямой push в `main` запрещён — изменения только через Pull Request;
 - force push и удаление ветки запрещены;
 - требуется линейная история (используется squash merge) и разрешение обсуждений;
-- обязательны проверки CI (`core (ubuntu-latest)`, `core (macos-latest)`, `core (windows-latest)`);
+- обязательна проверка CI `ci-gate` (агрегирует core на Linux/macOS/Windows, staticcheck и actionlint);
 - после merge ветка PR удаляется автоматически.
 
 Порядок работы:
