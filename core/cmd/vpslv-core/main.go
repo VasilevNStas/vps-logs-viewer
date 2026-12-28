@@ -11,6 +11,7 @@ import (
 
 	"vps-logs-viewer/core/internal/model"
 	"vps-logs-viewer/core/internal/redact"
+	"vps-logs-viewer/core/internal/rpc"
 	"vps-logs-viewer/core/internal/scan"
 	"vps-logs-viewer/core/internal/transport"
 )
@@ -25,6 +26,8 @@ func main() {
 	switch os.Args[1] {
 	case "scan":
 		runScan(os.Args[2:])
+	case "rpc":
+		runRPC()
 	case "version":
 		fmt.Printf("vpslv-core %s (schema %s)\n", version, model.SchemaVersion)
 	case "help", "-h", "--help":
@@ -41,7 +44,16 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "")
 	fmt.Fprintln(os.Stderr, "Использование:")
 	fmt.Fprintln(os.Stderr, "  vpslv-core scan <ssh-alias> [--json] [--out file] [--redact] [--timeout 10s]")
+	fmt.Fprintln(os.Stderr, "  vpslv-core rpc")
 	fmt.Fprintln(os.Stderr, "  vpslv-core version")
+}
+
+func runRPC() {
+	srv := rpc.NewServer(version, nil)
+	if err := srv.Serve(context.Background(), os.Stdin, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, "ошибка rpc:", err)
+		os.Exit(1)
+	}
 }
 
 func runScan(args []string) {

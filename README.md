@@ -11,6 +11,7 @@
 Ранний прототип ядра (MVP в разработке):
 
 - **Go core** (`core/`): CLI `vpslv-core scan <ssh-alias>` — собирает read-only снимок, парсит журналы, применяет детерминированные правила и выводит находки.
+- **Go core RPC** (`vpslv-core rpc`): JSON-RPC 2.0 поверх stdio (NDJSON) — `handshake`, `version`, `rules.list`, `scan.start/cancel`, `snapshot.get`, `finding.list`, уведомления `scan.progress/finished/failed`; снимки пока в памяти. См. [shared/protocol/README.md](shared/protocol/README.md).
 - **Qt UI** (`ui/`) — запланировано; стек: C++/Qt6 Widgets, связь с ядром через JSON-RPC (stdio/named pipe), без браузера.
 
 ## Сборка и запуск
@@ -25,6 +26,11 @@ go build -o ../bin/vpslv-core ./cmd/vpslv-core
 ../bin/vpslv-core scan <ssh-alias>
 ../bin/vpslv-core scan <ssh-alias> --json
 ../bin/vpslv-core scan <ssh-alias> --redact --out snapshot.json
+
+# JSON-RPC режим для UI (stdio, по строке JSON на сообщение)
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"handshake","params":{"protocol":"0.1","client":"cli","client_version":"0.1"}}' \
+| ../bin/vpslv-core rpc
 ```
 
 Требования: Go (latest stable) и открытый SSH-доступ по алиасу. Никаких изменений на сервере не выполняется.
@@ -47,7 +53,7 @@ go build -o ../bin/vpslv-core ./cmd/vpslv-core
 ## Структура
 
 ```
-core/                     Go core (CLI + будущий JSON-RPC)
+core/                     Go core (CLI + JSON-RPC)
   cmd/vpslv-core/         точка входа
   internal/model/         Snapshot, Event, Finding
   internal/transport/     SSH-транспорт (системный ssh)
@@ -55,8 +61,9 @@ core/                     Go core (CLI + будущий JSON-RPC)
   internal/parsers/       парсеры логов/конфигов + тесты
   internal/rules/         правила (rules.json) и движок
   internal/scan/          оркестрация сканирования
+  internal/rpc/           JSON-RPC 2.0 поверх stdio + тесты
   internal/redact/        редакция IP/ключей
-shared/protocol/          схемы протокола UI↔core (план)
+shared/protocol/          описание протокола UI↔core
 fixtures/                 обезличенные примеры (план)
 ```
 
