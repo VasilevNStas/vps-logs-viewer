@@ -12,9 +12,11 @@
 
 - **Go core** (`core/`): CLI `vpslv-core scan <ssh-alias>` — собирает read-only снимок, парсит журналы, применяет детерминированные правила и выводит находки.
 - **Go core RPC** (`vpslv-core rpc`): JSON-RPC 2.0 поверх stdio (NDJSON) — `handshake`, `version`, `rules.list`, `scan.start/cancel`, `snapshot.get`, `finding.list`, уведомления `scan.progress/finished/failed`; снимки пока в памяти. См. [shared/protocol/README.md](shared/protocol/README.md).
-- **Qt UI** (`ui/`) — запланировано; стек: C++/Qt6 Widgets, связь с ядром через JSON-RPC (stdio/named pipe), без браузера.
+- **Qt UI** (`ui/`): ранний каркас на C++/Qt6 Widgets — окно с вводом SSH-алиаса, чекбоксом редакции IP/ключей, прогрессом и таблицей находок; запускает `vpslv-core rpc` через `QProcess`. Без браузера и локального HTTP. Профили серверов, история и diff пока в планах.
 
 ## Сборка и запуск
+
+### Go core
 
 ```bash
 cd core
@@ -33,7 +35,26 @@ printf '%s\n' \
 | ../bin/vpslv-core rpc
 ```
 
-Требования: Go (latest stable) и открытый SSH-доступ по алиасу. Никаких изменений на сервере не выполняется.
+### Qt UI
+
+Нужны CMake ≥ 3.21 и Qt6 Widgets/Test (проверено на Qt 6.8):
+
+```bash
+cmake -S ui -B build/ui -G Ninja -DCMAKE_PREFIX_PATH="<путь к Qt6>"
+cmake --build build/ui
+
+# UI-тесты (fake core, offscreen)
+ctest --test-dir build/ui --output-on-failure
+
+# Запуск окна; ядро ищется в VPSLV_CORE, рядом с бинарником, в ../../bin/ и PATH
+./build/ui/vpslv-ui
+# или явно:
+VPSLV_CORE="$PWD/bin/vpslv-core" ./build/ui/vpslv-ui
+```
+
+Если на macOS Xcode SDK новее Qt и линковка падает с `framework 'AGL' not found`, укажите совместимый SDK: `cmake -S ui -B build/ui -G Ninja -DCMAKE_PREFIX_PATH="<Qt6>" -DCMAKE_OSX_SYSROOT=/path/to/MacOSX15.sdk`.
+
+Требования: Go (latest stable), OpenSSH и открытый SSH-доступ по алиасу; для UI — Qt6. Никаких изменений на сервере не выполняется.
 
 ## Что проверяется в первой версии
 
@@ -63,6 +84,9 @@ core/                     Go core (CLI + JSON-RPC)
   internal/scan/          оркестрация сканирования
   internal/rpc/           JSON-RPC 2.0 поверх stdio + тесты
   internal/redact/        редакция IP/ключей
+ui/                       Qt6 Widgets UI (каркас)
+  rpc/                    JsonRpcClient поверх QProcess (NDJSON)
+  tests/                  QTest + fake core
 shared/protocol/          описание протокола UI↔core
 fixtures/                 обезличенные примеры (план)
 ```
