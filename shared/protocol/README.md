@@ -6,7 +6,9 @@ Implementation: `core/internal/rpc`. Future methods and JSON Schemas will be add
 
 ## Transport lifecycle
 
-The UI spawns `vpslv-core rpc` via `QProcess`, sends a `handshake` request, then starts scans with `scan.start`. Scans run asynchronously; the core sends `scan.progress` and then `scan.finished` (or `scan.failed`) notifications carrying the `scan_id`. Snapshots are stored in memory for the lifetime of the process (SQLite persistence is planned).
+The UI spawns `vpslv-core rpc` via `QProcess`, sends a `handshake` request, then starts scans with `scan.start`. Scans run asynchronously; the core sends `scan.progress` and then `scan.finished` (or `scan.failed`) notifications carrying the `scan_id`.
+
+Server profiles and snapshots are persisted in local SQLite (only SSH aliases/references, never keys or passwords). Default path: `vps-logs-viewer/vpslv.db` in the OS user config directory; override with `VPSLV_DB` (e.g. `:memory:` for ephemeral runs). The DB file is created with user-only permissions.
 
 On stdin EOF or cancellation the core cancels in-flight scans and waits for their goroutines before exiting.
 
@@ -17,17 +19,23 @@ On stdin EOF or cancellation the core cancels in-flight scans and waits for thei
 | `handshake` | `{protocol, client, client_version}` | `{protocol, core_version, schema_version, capabilities, methods}` |
 | `version` | — | `{core_version, protocol, schema_version}` |
 | `rules.list` | — | `{rules: [rule metadata...]}` |
-| `scan.start` | `{target, redact?, timeout?}` | `{scan_id, status: "running"}` |
+| `server.list` | — | `{servers: [{id, name, alias}...]}` |
+| `server.add` | `{name?, alias}` | `{id, name, alias}` (upsert by alias) |
+| `server.remove` | `{id}` | `{removed: true}` |
+| `scan.start` | `{server_id \| target, redact?, timeout?}` | `{scan_id, status: "running"}` |
 | `scan.cancel` | `{scan_id}` | `{scan_id, status: "cancelling"}` |
+| `snapshot.list` | `{server?, server_id?, limit?}` | `{snapshots: [{id, server, collected_at, status, partial, duration_ms, findings_count}...]}` |
 | `snapshot.get` | `{snapshot_id}` | `{snapshot}` |
 | `finding.list` | `{snapshot_id, severity?, rule_id?}` | `{findings, summary}` |
 
 Notes:
 
 - `handshake.protocol` must be `"0.1"`.
-- `scan.start.target` is the SSH alias/host (same validation as the CLI). `timeout` is a Go duration string such as `"10s"` (default `10s`).
+- `server.add` validates `alias` like the CLI target, defaults `name` to `alias`, and updates `name` if the alias already exists.
+- `scan.start` resolves `server_id` to the profile alias; legacy `target` is still accepted when `server_id` is absent. `timeout` is a Go duration string such as `"10s"` (default `10s`).
 - `scan.start.redact` redacts IPv4 addresses and SSH keys before the snapshot is stored and returned.
 - Only one active scan per target is allowed at a time (`-32020`).
+- `snapshot.list` returns newest first; `limit` defaults to 20 (max 100). `server` filters by alias; `server_id` resolves the profile first.
 - `snapshot_id` collisions get a numeric suffix (`-2`, etc.); each stored snapshot stays retrievable.
 
 ## Notifications (core -> UI)
@@ -50,12 +58,12 @@ Notes:
 | `-32000` | SSH unreachable / timeout |
 | `-32001` | SSH authentication failed |
 | `-32002` | Host key mismatch / verification failed |
+| `-32010` | Server profile not found |
 | `-32011` | Validation error (target, timeout, severity, required field) |
 | `-32012` | Snapshot not found |
 | `-32013` | Scan not found |
 | `-32020` | Scan already running for target |
 | `-32021` | Scan cancelled |
-| `-32010` | Profile not found (reserved for future `server.*` methods) |
 
 ## Example
 

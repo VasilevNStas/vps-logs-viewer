@@ -16,6 +16,7 @@ import (
 	"vps-logs-viewer/core/internal/redact"
 	"vps-logs-viewer/core/internal/rules"
 	"vps-logs-viewer/core/internal/scan"
+	"vps-logs-viewer/core/internal/storage"
 	"vps-logs-viewer/core/internal/transport"
 )
 
@@ -64,7 +65,7 @@ func (s *Server) handleHandshake(raw json.RawMessage) outcome {
 			"scan":        true,
 			"redaction":   true,
 			"llm":         false,
-			"persistence": false,
+			"persistence": true,
 		},
 		Methods: supportedMethods,
 	}}
@@ -105,9 +106,10 @@ func (s *Server) handleRulesList(raw json.RawMessage) outcome {
 }
 
 type scanStartParams struct {
-	Target  string `json:"target"`
-	Redact  bool   `json:"redact"`
-	Timeout string `json:"timeout"`
+	ServerID int64  `json:"server_id"`
+	Target   string `json:"target"`
+	Redact   bool   `json:"redact"`
+	Timeout  string `json:"timeout"`
 }
 
 type scanStartResult struct {
@@ -120,8 +122,21 @@ func (s *Server) handleScanStart(ctx context.Context, raw json.RawMessage, wg *s
 	if e := decodeParams(raw, &p); e != nil {
 		return outcome{err: e}
 	}
-	p.Target = strings.TrimSpace(p.Target)
-	if err := transport.ValidateTarget(p.Target); err != nil {
+	if p.ServerID < 0 {
+		return outcome{err: newError(CodeValidation, "server_id must be positive", nil)}
+	}
+	target := strings.TrimSpace(p.Target)
+	if p.ServerID > 0 {
+		srv, err := s.store.GetServer(p.ServerID)
+		if errors.Is(err, storage.ErrNotFound) {
+			return outcome{err: newError(CodeProfileNotFound, "server profile not found", map[string]any{"server_id": p.ServerID})}
+		}
+		if err != nil {
+			return outcome{err: newError(CodeInternalError, err.Error(), nil)}
+		}
+		target = srv.Alias
+	}
+	if err := transport.ValidateTarget(target); err != nil {
 		return outcome{err: newError(CodeValidation, err.Error(), nil)}
 	}
 
@@ -135,19 +150,19 @@ func (s *Server) handleScanStart(ctx context.Context, raw json.RawMessage, wg *s
 	}
 
 	s.mu.Lock()
-	if existing, ok := s.activeTargets[p.Target]; ok {
+	if existing, ok := s.activeTargets[target]; ok {
 		s.mu.Unlock()
 		return outcome{err: newError(CodeScanAlreadyRunning, "scan already running for target", map[string]any{
-			"target":  p.Target,
+			"target":  target,
 			"scan_id": existing,
 		})}
 	}
 	s.seq++
 	id := fmt.Sprintf("scan-%d", s.seq)
 	jobCtx, cancel := context.WithCancel(ctx)
-	job := &scanJob{id: id, target: p.Target, cancel: cancel}
+	job := &scanJob{id: id, target: target, cancel: cancel}
 	s.jobs[id] = job
-	s.activeTargets[p.Target] = id
+	s.activeTargets[target] = id
 	s.mu.Unlock()
 
 	wg.Add(1)
@@ -243,7 +258,15 @@ func (s *Server) runScan(ctx context.Context, job *scanJob, opts scanJobOptions,
 		}
 	}
 
-	snapshotID := s.storeSnapshot(snap)
+	snapshotID, err := s.store.SaveSnapshot(snap)
+	if err != nil {
+		cleanup()
+		s.notify("scan.failed", scanFailedParams{
+			ScanID: job.id,
+			Error:  rpcError{Code: CodeInternalError, Message: "save snapshot: " + err.Error()},
+		})
+		return
+	}
 	cleanup()
 	s.notify("scan.finished", scanFinishedParams{
 		ScanID:     job.id,
@@ -259,30 +282,6 @@ func (s *Server) finishJob(job *scanJob) {
 	if s.activeTargets[job.target] == job.id {
 		delete(s.activeTargets, job.target)
 	}
-}
-
-func (s *Server) storeSnapshot(snap *model.Snapshot) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	id := snap.ID
-	if id == "" {
-		s.seq++
-		id = fmt.Sprintf("snap-%d", s.seq)
-	}
-	if _, exists := s.snapshots[id]; exists {
-		base := id
-		for i := 2; ; i++ {
-			candidate := fmt.Sprintf("%s-%d", base, i)
-			if _, ok := s.snapshots[candidate]; !ok {
-				id = candidate
-				break
-			}
-		}
-	}
-	snap.ID = id
-	s.snapshots[id] = snap
-	return id
 }
 
 func redactSnapshot(snap *model.Snapshot) (*model.Snapshot, error) {
@@ -355,6 +354,129 @@ func (s *Server) handleScanCancel(raw json.RawMessage) outcome {
 	}
 }
 
+type serverListResult struct {
+	Servers []storage.Server `json:"servers"`
+}
+
+func (s *Server) handleServerList(raw json.RawMessage) outcome {
+	var ignored struct{}
+	if e := decodeParams(raw, &ignored); e != nil {
+		return outcome{err: e}
+	}
+	servers, err := s.store.ListServers()
+	if err != nil {
+		return outcome{err: newError(CodeInternalError, err.Error(), nil)}
+	}
+	return outcome{result: serverListResult{Servers: servers}}
+}
+
+type serverAddParams struct {
+	Name  string `json:"name"`
+	Alias string `json:"alias"`
+}
+
+func (s *Server) handleServerAdd(raw json.RawMessage) outcome {
+	var p serverAddParams
+	if e := decodeParams(raw, &p); e != nil {
+		return outcome{err: e}
+	}
+	p.Alias = strings.TrimSpace(p.Alias)
+	p.Name = strings.TrimSpace(p.Name)
+	if err := transport.ValidateTarget(p.Alias); err != nil {
+		return outcome{err: newError(CodeValidation, err.Error(), nil)}
+	}
+	if p.Name == "" {
+		p.Name = p.Alias
+	}
+	srv, err := s.store.AddServer(p.Name, p.Alias)
+	if err != nil {
+		return outcome{err: newError(CodeInternalError, err.Error(), nil)}
+	}
+	return outcome{result: srv}
+}
+
+type serverRemoveParams struct {
+	ID int64 `json:"id"`
+}
+
+type serverRemoveResult struct {
+	Removed bool `json:"removed"`
+}
+
+func (s *Server) handleServerRemove(raw json.RawMessage) outcome {
+	var p serverRemoveParams
+	if e := decodeParams(raw, &p); e != nil {
+		return outcome{err: e}
+	}
+	if p.ID <= 0 {
+		return outcome{err: newError(CodeValidation, "id must be positive", nil)}
+	}
+	if err := s.store.RemoveServer(p.ID); err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return outcome{err: newError(CodeProfileNotFound, "server profile not found", map[string]any{"id": p.ID})}
+		}
+		return outcome{err: newError(CodeInternalError, err.Error(), nil)}
+	}
+	return outcome{result: serverRemoveResult{Removed: true}}
+}
+
+type snapshotListParams struct {
+	Server   string `json:"server"`
+	ServerID int64  `json:"server_id"`
+	Limit    int    `json:"limit"`
+}
+
+type snapshotListResult struct {
+	Snapshots []storage.SnapshotMeta `json:"snapshots"`
+}
+
+func (s *Server) handleSnapshotList(raw json.RawMessage) outcome {
+	var p snapshotListParams
+	if e := decodeParams(raw, &p); e != nil {
+		return outcome{err: e}
+	}
+	if p.ServerID < 0 {
+		return outcome{err: newError(CodeValidation, "server_id must be positive", nil)}
+	}
+	if p.Limit < 0 || p.Limit > 100 {
+		return outcome{err: newError(CodeValidation, "limit must be between 0 and 100", nil)}
+	}
+
+	filter := strings.TrimSpace(p.Server)
+	if p.ServerID > 0 {
+		srv, err := s.store.GetServer(p.ServerID)
+		if errors.Is(err, storage.ErrNotFound) {
+			return outcome{err: newError(CodeProfileNotFound, "server profile not found", map[string]any{"server_id": p.ServerID})}
+		}
+		if err != nil {
+			return outcome{err: newError(CodeInternalError, err.Error(), nil)}
+		}
+		filter = srv.Alias
+	}
+	if filter != "" {
+		if err := transport.ValidateTarget(filter); err != nil {
+			return outcome{err: newError(CodeValidation, err.Error(), nil)}
+		}
+	}
+
+	snapshots, err := s.store.ListSnapshots(filter, p.Limit)
+	if err != nil {
+		return outcome{err: newError(CodeInternalError, err.Error(), nil)}
+	}
+	return outcome{result: snapshotListResult{Snapshots: snapshots}}
+}
+
+func (s *Server) snapshotByID(id string) (*model.Snapshot, *rpcError) {
+	snap, err := s.store.GetSnapshot(id)
+	if errors.Is(err, storage.ErrNotFound) {
+		return nil, newError(CodeSnapshotNotFound, "snapshot not found", map[string]any{"snapshot_id": id})
+	}
+	if err != nil {
+		return nil, newError(CodeInternalError, err.Error(), nil)
+	}
+	return snap, nil
+}
+
 type snapshotGetParams struct {
 	SnapshotID string `json:"snapshot_id"`
 }
@@ -373,11 +495,9 @@ func (s *Server) handleSnapshotGet(raw json.RawMessage) outcome {
 		return outcome{err: newError(CodeValidation, "snapshot_id is required", nil)}
 	}
 
-	s.mu.Lock()
-	snap, ok := s.snapshots[p.SnapshotID]
-	s.mu.Unlock()
-	if !ok {
-		return outcome{err: newError(CodeSnapshotNotFound, "snapshot not found", map[string]any{"snapshot_id": p.SnapshotID})}
+	snap, rpcErr := s.snapshotByID(p.SnapshotID)
+	if rpcErr != nil {
+		return outcome{err: rpcErr}
 	}
 	return outcome{result: snapshotGetResult{Snapshot: snap}}
 }
@@ -408,11 +528,9 @@ func (s *Server) handleFindingList(raw json.RawMessage) outcome {
 	}
 	ruleID := strings.TrimSpace(p.RuleID)
 
-	s.mu.Lock()
-	snap, ok := s.snapshots[p.SnapshotID]
-	s.mu.Unlock()
-	if !ok {
-		return outcome{err: newError(CodeSnapshotNotFound, "snapshot not found", map[string]any{"snapshot_id": p.SnapshotID})}
+	snap, rpcErr := s.snapshotByID(p.SnapshotID)
+	if rpcErr != nil {
+		return outcome{err: rpcErr}
 	}
 
 	findings := make([]model.Finding, 0, len(snap.Findings))

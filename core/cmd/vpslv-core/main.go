@@ -13,6 +13,7 @@ import (
 	"vps-logs-viewer/core/internal/redact"
 	"vps-logs-viewer/core/internal/rpc"
 	"vps-logs-viewer/core/internal/scan"
+	"vps-logs-viewer/core/internal/storage"
 	"vps-logs-viewer/core/internal/transport"
 )
 
@@ -49,9 +50,26 @@ func usage() {
 }
 
 func runRPC() {
-	srv := rpc.NewServer(version, nil)
-	if err := srv.Serve(context.Background(), os.Stdin, os.Stdout); err != nil {
-		fmt.Fprintln(os.Stderr, "ошибка rpc:", err)
+	dbPath, err := storage.ResolvePath()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ошибка пути базы данных:", err)
+		os.Exit(1)
+	}
+	store, err := storage.Open(dbPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ошибка базы данных:", err)
+		os.Exit(1)
+	}
+
+	srv := rpc.NewServer(version, nil, store)
+	serveErr := srv.Serve(context.Background(), os.Stdin, os.Stdout)
+	closeErr := store.Close()
+	if serveErr != nil {
+		fmt.Fprintln(os.Stderr, "ошибка rpc:", serveErr)
+		os.Exit(1)
+	}
+	if closeErr != nil {
+		fmt.Fprintln(os.Stderr, "ошибка закрытия базы данных:", closeErr)
 		os.Exit(1)
 	}
 }

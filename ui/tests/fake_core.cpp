@@ -103,12 +103,42 @@ QJsonObject makeSnapshot(const QString &target, bool redact, const QString &snap
     };
 }
 
+struct FakeServer {
+    qint64 id;
+    QString name;
+    QString alias;
+};
+
+QJsonObject serverJson(const FakeServer &server) {
+    return QJsonObject{
+        {QStringLiteral("id"), static_cast<double>(server.id)},
+        {QStringLiteral("name"), server.name},
+        {QStringLiteral("alias"), server.alias},
+    };
+}
+
 } // namespace
 
 int main() {
     bool haveSnapshot = false;
     QJsonObject snapshot;
     QString snapshotId;
+
+    qint64 nextServerId = 1;
+    std::map<qint64, FakeServer> servers;
+    std::map<QString, qint64> aliasToId;
+    auto addServer = [&](const QString &name, const QString &alias) {
+        auto existing = aliasToId.find(alias);
+        if (existing != aliasToId.end()) {
+            servers[existing->second].name = name.isEmpty() ? alias : name;
+            return servers[existing->second];
+        }
+        const FakeServer server{nextServerId++, name.isEmpty() ? alias : name, alias};
+        aliasToId[alias] = server.id;
+        servers[server.id] = server;
+        return server;
+    };
+    addServer(QStringLiteral("Saved VPS"), QStringLiteral("saved-vds"));
 
     std::string rawLine;
     while (std::getline(std::cin, rawLine)) {
@@ -151,15 +181,19 @@ int main() {
                      {QStringLiteral("scan"), true},
                      {QStringLiteral("redaction"), true},
                      {QStringLiteral("llm"), false},
-                     {QStringLiteral("persistence"), false},
+                     {QStringLiteral("persistence"), true},
                  }},
                 {QStringLiteral("methods"),
                  QJsonArray{
                      QStringLiteral("handshake"),
                      QStringLiteral("version"),
                      QStringLiteral("rules.list"),
+                     QStringLiteral("server.list"),
+                     QStringLiteral("server.add"),
+                     QStringLiteral("server.remove"),
                      QStringLiteral("scan.start"),
                      QStringLiteral("scan.cancel"),
+                     QStringLiteral("snapshot.list"),
                      QStringLiteral("snapshot.get"),
                      QStringLiteral("finding.list"),
                  }},
@@ -172,8 +206,42 @@ int main() {
             });
         } else if (method == QStringLiteral("rules.list")) {
             replyResult(QJsonObject{{QStringLiteral("rules"), QJsonArray{}}});
+        } else if (method == QStringLiteral("server.list")) {
+            QJsonArray list;
+            for (const auto &[id, server] : servers) {
+                Q_UNUSED(id);
+                list.append(serverJson(server));
+            }
+            replyResult(QJsonObject{{QStringLiteral("servers"), list}});
+        } else if (method == QStringLiteral("server.add")) {
+            const QString alias = params.value(QStringLiteral("alias")).toString().trimmed();
+            const QString name = params.value(QStringLiteral("name")).toString().trimmed();
+            if (alias.isEmpty() || alias.contains(QLatin1Char(' '))) {
+                replyError(-32011, QStringLiteral("invalid SSH target/alias"));
+                continue;
+            }
+            replyResult(serverJson(addServer(name, alias)));
+        } else if (method == QStringLiteral("server.remove")) {
+            const qint64 id = static_cast<qint64>(params.value(QStringLiteral("id")).toDouble());
+            auto it = servers.find(id);
+            if (it == servers.end()) {
+                replyError(-32010, QStringLiteral("server profile not found"));
+                continue;
+            }
+            aliasToId.erase(it->second.alias);
+            servers.erase(it);
+            replyResult(QJsonObject{{QStringLiteral("removed"), true}});
         } else if (method == QStringLiteral("scan.start")) {
-            const QString target = params.value(QStringLiteral("target")).toString();
+            QString target = params.value(QStringLiteral("target")).toString();
+            const qint64 serverId = static_cast<qint64>(params.value(QStringLiteral("server_id")).toDouble());
+            if (serverId > 0) {
+                auto it = servers.find(serverId);
+                if (it == servers.end()) {
+                    replyError(-32010, QStringLiteral("server profile not found"));
+                    continue;
+                }
+                target = it->second.alias;
+            }
             if (target == QStringLiteral("denied-vds")) {
                 replyError(-32001, QStringLiteral("Permission denied (publickey)."));
                 continue;
@@ -204,6 +272,34 @@ int main() {
                     {QStringLiteral("snapshot_id"), snapshotId},
                     {QStringLiteral("summary"), snapshot.value(QStringLiteral("summary"))},
                 });
+        } else if (method == QStringLiteral("snapshot.list")) {
+            QJsonArray list;
+            if (haveSnapshot) {
+                const QString filter = params.value(QStringLiteral("server")).toString();
+                const qint64 serverId = static_cast<qint64>(params.value(QStringLiteral("server_id")).toDouble());
+                QString resolvedFilter = filter;
+                if (serverId > 0) {
+                    auto it = servers.find(serverId);
+                    if (it == servers.end()) {
+                        replyError(-32010, QStringLiteral("server profile not found"));
+                        continue;
+                    }
+                    resolvedFilter = it->second.alias;
+                }
+                if (resolvedFilter.isEmpty() || snapshot.value(QStringLiteral("server")).toString() == resolvedFilter) {
+                    const QJsonObject summary = snapshot.value(QStringLiteral("summary")).toObject();
+                    list.append(QJsonObject{
+                        {QStringLiteral("id"), snapshotId},
+                        {QStringLiteral("server"), snapshot.value(QStringLiteral("server"))},
+                        {QStringLiteral("collected_at"), QStringLiteral("2026-12-28T11:00:00Z")},
+                        {QStringLiteral("status"), summary.value(QStringLiteral("status"))},
+                        {QStringLiteral("partial"), false},
+                        {QStringLiteral("duration_ms"), 12},
+                        {QStringLiteral("findings_count"), snapshot.value(QStringLiteral("findings")).toArray().size()},
+                    });
+                }
+            }
+            replyResult(QJsonObject{{QStringLiteral("snapshots"), list}});
         } else if (method == QStringLiteral("snapshot.get")) {
             const QString requested = params.value(QStringLiteral("snapshot_id")).toString();
             if (!haveSnapshot || requested != snapshotId) {
