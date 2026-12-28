@@ -13,9 +13,10 @@ import (
 )
 
 type Options struct {
-	Target  string
-	Timeout time.Duration
-	Now     func() time.Time
+	Target   string
+	Timeout  time.Duration
+	Now      func() time.Time
+	Progress func(probe string, done, total int)
 }
 
 var probeNames = []string{
@@ -45,7 +46,7 @@ func Run(ctx context.Context, t transport.Transport, opts Options) (*model.Snaps
 	now := nowFn()
 	started := now.UTC()
 
-	results := probes.Run(ctx, t, opts.Target)
+	results := probes.Run(ctx, t, opts.Target, opts.Progress)
 
 	sys, ok := results["system"]
 	if !ok {
