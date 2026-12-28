@@ -199,7 +199,7 @@ func TestHandshakeVersionRulesAndProtocolErrors(t *testing.T) {
 	if hs.Protocol != ProtocolVersion || hs.CoreVersion != "test-version" || hs.SchemaVersion != model.SchemaVersion {
 		t.Fatalf("unexpected handshake: %+v", hs)
 	}
-	if !hs.Capabilities["scan"] || !hs.Capabilities["redaction"] || !hs.Capabilities["persistence"] || hs.Capabilities["llm"] {
+	if !hs.Capabilities["scan"] || !hs.Capabilities["redaction"] || !hs.Capabilities["persistence"] || !hs.Capabilities["diff"] || hs.Capabilities["llm"] {
 		t.Fatalf("unexpected capabilities: %+v", hs.Capabilities)
 	}
 	if len(hs.Methods) != len(supportedMethods) {
@@ -624,6 +624,96 @@ func TestServersAndSnapshotList(t *testing.T) {
 	remaining := decodeRaw[serverListResult](t, c.readResult("16").Result)
 	if len(remaining.Servers) != 1 || remaining.Servers[0].Alias != "other-vds" {
 		t.Fatalf("server.list after remove = %+v", remaining.Servers)
+	}
+}
+
+func TestDiffGet(t *testing.T) {
+	c := newTestConn(t, simpleScanFn("unused"))
+
+	base := testSnapshot()
+	base.ID = "diff-base"
+	base.Findings = []model.Finding{
+		{RuleID: "security_updates_pending", Severity: "medium", Title: "Updates", Summary: "updates", Evidence: []string{"3"}},
+		{RuleID: "auth_log_unreadable", Severity: "low", Title: "Auth log", Summary: "unreadable"},
+	}
+	base.Summary = model.Summary{Status: "attention"}
+	if _, err := c.store.SaveSnapshot(base); err != nil {
+		t.Fatal(err)
+	}
+
+	next := testSnapshot()
+	next.ID = "diff-next"
+	next.Facts.OpenPorts = append(next.Facts.OpenPorts, model.Port{Protocol: "tcp", Address: "0.0.0.0", Port: 3306, Public: true})
+	next.Findings = []model.Finding{
+		{RuleID: "security_updates_pending", Severity: "high", Title: "Updates", Summary: "updates", Evidence: []string{"5"}},
+		{RuleID: "risky_exposed_port", Severity: "high", Title: "Risky port", Summary: "3306"},
+	}
+	next.Summary = model.Summary{Status: "risk"}
+	if _, err := c.store.SaveSnapshot(next); err != nil {
+		t.Fatal(err)
+	}
+
+	other := testSnapshot()
+	other.ID = "diff-other"
+	other.Server = "other-vds"
+	if _, err := c.store.SaveSnapshot(other); err != nil {
+		t.Fatal(err)
+	}
+
+	c.sendRaw(`{"jsonrpc":"2.0","id":1,"method":"diff.get","params":{"new_snapshot_id":"diff-next"}}`)
+	if e := c.readError("1"); e.Code != CodeValidation {
+		t.Fatalf("missing base code = %d, want %d", e.Code, CodeValidation)
+	}
+
+	c.sendRaw(`{"jsonrpc":"2.0","id":2,"method":"diff.get","params":{"base_snapshot_id":"diff-base"}}`)
+	if e := c.readError("2"); e.Code != CodeValidation {
+		t.Fatalf("missing new code = %d, want %d", e.Code, CodeValidation)
+	}
+
+	c.sendRaw(`{"jsonrpc":"2.0","id":3,"method":"diff.get","params":{"base_snapshot_id":"missing","new_snapshot_id":"diff-next"}}`)
+	if e := c.readError("3"); e.Code != CodeSnapshotNotFound {
+		t.Fatalf("missing base snapshot code = %d, want %d", e.Code, CodeSnapshotNotFound)
+	}
+
+	c.sendRaw(`{"jsonrpc":"2.0","id":4,"method":"diff.get","params":{"base_snapshot_id":"diff-base","new_snapshot_id":"diff-other"}}`)
+	if e := c.readError("4"); e.Code != CodeValidation {
+		t.Fatalf("different servers code = %d, want %d", e.Code, CodeValidation)
+	}
+
+	c.sendRaw(`{"jsonrpc":"2.0","id":5,"method":"diff.get","params":{"base_snapshot_id":"diff-base","new_snapshot_id":"diff-next"}}`)
+	got := decodeRaw[diffGetResult](t, c.readResult("5").Result)
+	if got.Diff == nil {
+		t.Fatal("diff is nil")
+	}
+	if got.Diff.BaseSnapshotID != "diff-base" || got.Diff.NewSnapshotID != "diff-next" || got.Diff.Server != "demo-vds" {
+		t.Fatalf("unexpected diff ids: %+v", got.Diff)
+	}
+	if !got.Diff.Status.Changed || got.Diff.Status.Base != "attention" || got.Diff.Status.New != "risk" {
+		t.Fatalf("unexpected diff status: %+v", got.Diff.Status)
+	}
+	if len(got.Diff.Findings.Added) != 1 || got.Diff.Findings.Added[0].RuleID != "risky_exposed_port" {
+		t.Fatalf("diff added = %+v", got.Diff.Findings.Added)
+	}
+	if len(got.Diff.Findings.Removed) != 1 || got.Diff.Findings.Removed[0].RuleID != "auth_log_unreadable" {
+		t.Fatalf("diff removed = %+v", got.Diff.Findings.Removed)
+	}
+	if len(got.Diff.Findings.Changed) != 1 || got.Diff.Findings.Changed[0].RuleID != "security_updates_pending" {
+		t.Fatalf("diff changed = %+v", got.Diff.Findings.Changed)
+	}
+	foundPort := false
+	for _, fact := range got.Diff.Facts {
+		if fact.Category == "ports" && fact.Change == "added" && fact.Name == "tcp 3306 на 0.0.0.0" && fact.New == "открыт наружу" {
+			foundPort = true
+		}
+	}
+	if !foundPort {
+		t.Fatalf("missing added port in %+v", got.Diff.Facts)
+	}
+
+	c.sendRaw(`{"jsonrpc":"2.0","id":6,"method":"diff.get","params":{"base_snapshot_id":"diff-base","new_snapshot_id":"diff-base"}}`)
+	same := decodeRaw[diffGetResult](t, c.readResult("6").Result)
+	if same.Diff == nil || len(same.Diff.Facts) != 0 || len(same.Diff.Findings.Added) != 0 || len(same.Diff.Findings.Removed) != 0 || len(same.Diff.Findings.Changed) != 0 {
+		t.Fatalf("unexpected self diff: %+v", same.Diff)
 	}
 }
 

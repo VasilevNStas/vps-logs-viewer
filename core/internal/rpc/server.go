@@ -50,6 +50,7 @@ var supportedMethods = []string{
 	"snapshot.list",
 	"snapshot.get",
 	"finding.list",
+	"diff.get",
 }
 
 // ScanFunc runs one read-only scan. It is injected so protocol tests can
@@ -242,6 +243,8 @@ func (s *Server) dispatch(ctx context.Context, req request, wg *sync.WaitGroup) 
 		return s.handleSnapshotGet(req.Params)
 	case "finding.list":
 		return s.handleFindingList(req.Params)
+	case "diff.get":
+		return s.handleDiffGet(req.Params)
 	default:
 		return outcome{err: newError(CodeMethodNotFound, "method not found: "+req.Method, nil)}
 	}

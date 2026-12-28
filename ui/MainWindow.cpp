@@ -8,6 +8,7 @@
 #include <QAbstractItemView>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDateTime>
 #include <QFont>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -21,6 +22,7 @@
 #include <QStringList>
 #include <QTableWidget>
 #include <QTableWidgetItem>
+#include <QTabWidget>
 #include <QVBoxLayout>
 #include <QVariant>
 #include <QWidget>
@@ -76,6 +78,7 @@ void MainWindow::setupUi() {
     auto *inputRow = new QHBoxLayout();
     auto *aliasLabel = new QLabel(QStringLiteral("Сервер:"), central);
     m_serverCombo = new QComboBox(central);
+    m_serverCombo->setObjectName(QStringLiteral("serverCombo"));
     m_serverCombo->setEditable(true);
     m_serverCombo->setInsertPolicy(QComboBox::NoInsert);
     m_serverCombo->setMinimumWidth(280);
@@ -89,6 +92,7 @@ void MainWindow::setupUi() {
         QStringLiteral("Заменять IPv4-адреса и SSH-ключи в снимке до его сохранения и отображения."));
 
     m_scanButton = new QPushButton(QStringLiteral("Проверить"), central);
+    m_scanButton->setObjectName(QStringLiteral("scanButton"));
     m_scanButton->setMinimumWidth(120);
 
     inputRow->addWidget(aliasLabel);
@@ -97,8 +101,32 @@ void MainWindow::setupUi() {
     inputRow->addWidget(m_scanButton);
     root->addLayout(inputRow);
 
+    auto *historyRow = new QHBoxLayout();
+    auto *historyLabel = new QLabel(QStringLiteral("История:"), central);
+    m_historyCombo = new QComboBox(central);
+    m_historyCombo->setObjectName(QStringLiteral("historyCombo"));
+    m_historyCombo->setMinimumWidth(250);
+    auto *baselineLabel = new QLabel(QStringLiteral("Сравнить с:"), central);
+    m_baselineCombo = new QComboBox(central);
+    m_baselineCombo->setObjectName(QStringLiteral("baselineCombo"));
+    m_baselineCombo->setMinimumWidth(250);
+    m_compareButton = new QPushButton(QStringLiteral("Сравнить"), central);
+    m_compareButton->setObjectName(QStringLiteral("compareButton"));
+    historyLabel->setBuddy(m_historyCombo);
+    baselineLabel->setBuddy(m_baselineCombo);
+    historyRow->addWidget(historyLabel);
+    historyRow->addWidget(m_historyCombo, 1);
+    historyRow->addWidget(baselineLabel);
+    historyRow->addWidget(m_baselineCombo, 1);
+    historyRow->addWidget(m_compareButton);
+    root->addLayout(historyRow);
+
     connect(m_scanButton, &QPushButton::clicked, this, &MainWindow::onScanClicked);
     connect(m_serverCombo->lineEdit(), &QLineEdit::returnPressed, this, &MainWindow::onScanClicked);
+    connect(m_serverCombo, QOverload<int>::of(&QComboBox::activated), this, &MainWindow::onServerChanged);
+    connect(m_historyCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &MainWindow::onHistoryChanged);
+    connect(m_baselineCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) { updateControls(); });
+    connect(m_compareButton, &QPushButton::clicked, this, &MainWindow::onCompareClicked);
 
     m_progressBar = new QProgressBar(central);
     m_progressBar->setRange(0, 100);
@@ -121,7 +149,12 @@ void MainWindow::setupUi() {
     m_serverLabel->setStyleSheet(QStringLiteral("color: #555;"));
     root->addWidget(m_serverLabel);
 
-    m_findingsTable = new QTableWidget(0, 5, central);
+    auto *findingsPage = new QWidget(central);
+    auto *findingsLayout = new QVBoxLayout(findingsPage);
+    findingsLayout->setContentsMargins(0, 6, 0, 0);
+
+    m_findingsTable = new QTableWidget(0, 5, findingsPage);
+    m_findingsTable->setObjectName(QStringLiteral("findingsTable"));
     m_findingsTable->setHorizontalHeaderLabels({
         QStringLiteral("Важность"),
         QStringLiteral("Заголовок"),
@@ -144,7 +177,48 @@ void MainWindow::setupUi() {
     header->setSectionResizeMode(3, QHeaderView::Stretch);
     header->setSectionResizeMode(4, QHeaderView::Stretch);
     m_findingsTable->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    root->addWidget(m_findingsTable, 1);
+    findingsLayout->addWidget(m_findingsTable);
+
+    auto *diffPage = new QWidget(central);
+    auto *diffLayout = new QVBoxLayout(diffPage);
+    diffLayout->setContentsMargins(0, 6, 0, 0);
+    m_diffSummaryLabel = new QLabel(diffPage);
+    m_diffSummaryLabel->setObjectName(QStringLiteral("diffSummaryLabel"));
+    m_diffSummaryLabel->setWordWrap(true);
+    m_diffSummaryLabel->setTextFormat(Qt::RichText);
+    m_diffSummaryLabel->setText(QStringLiteral("Сравнение появится после выбора базового снимка и нажатия «Сравнить»."));
+    diffLayout->addWidget(m_diffSummaryLabel);
+
+    m_diffTable = new QTableWidget(0, 5, diffPage);
+    m_diffTable->setObjectName(QStringLiteral("diffTable"));
+    m_diffTable->setHorizontalHeaderLabels({
+        QStringLiteral("Изменение"),
+        QStringLiteral("Категория"),
+        QStringLiteral("Что"),
+        QStringLiteral("Было"),
+        QStringLiteral("Стало"),
+    });
+    m_diffTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_diffTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_diffTable->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_diffTable->setAlternatingRowColors(true);
+    m_diffTable->setWordWrap(true);
+    m_diffTable->verticalHeader()->setVisible(false);
+    auto *diffHeader = m_diffTable->horizontalHeader();
+    diffHeader->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    diffHeader->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    diffHeader->setSectionResizeMode(2, QHeaderView::Interactive);
+    m_diffTable->setColumnWidth(2, 240);
+    diffHeader->setSectionResizeMode(3, QHeaderView::Stretch);
+    diffHeader->setSectionResizeMode(4, QHeaderView::Stretch);
+    m_diffTable->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    diffLayout->addWidget(m_diffTable, 1);
+
+    m_tabs = new QTabWidget(central);
+    m_tabs->setObjectName(QStringLiteral("tabs"));
+    m_tabs->addTab(findingsPage, QStringLiteral("Находки"));
+    m_tabs->addTab(diffPage, QStringLiteral("Изменения"));
+    root->addWidget(m_tabs, 1);
 
     setCentralWidget(central);
 }
@@ -157,6 +231,11 @@ void MainWindow::onCoreStarted() {
 void MainWindow::onCoreStopped() {
     m_coreReady = false;
     m_activeScanId.clear();
+    m_updatingHistory = true;
+    m_historyCombo->clear();
+    m_baselineCombo->clear();
+    m_updatingHistory = false;
+    clearDiff();
     setBusy(false);
 }
 
@@ -225,6 +304,10 @@ void MainWindow::loadServers() {
                 m_serverCombo->setCurrentText(typed);
             } else if (m_serverCombo->count() > 0) {
                 m_serverCombo->setCurrentIndex(0);
+            }
+            const QString alias = m_serverCombo->currentText().trimmed();
+            if (!alias.isEmpty()) {
+                loadHistory(alias, QString(), false);
             }
         },
         [this](int code, const QString &message, const QJsonValue &) {
@@ -342,12 +425,16 @@ void MainWindow::onNotification(const QString &method, const QJsonObject &params
         m_client->request(
             QStringLiteral("snapshot.get"),
             QJsonObject{{QStringLiteral("snapshot_id"), snapshotId}},
-            [this](const QJsonObject &result) {
+            [this, snapshotId](const QJsonObject &result) {
                 const QJsonObject snapshot = result.value(QStringLiteral("snapshot")).toObject();
                 m_activeScanId.clear();
                 setBusy(false);
                 showSnapshot(snapshot);
                 setStatus(QStringLiteral("Проверка завершена."));
+                const QString server = snapshot.value(QStringLiteral("server")).toString();
+                if (!server.isEmpty()) {
+                    loadHistory(server, snapshotId, true);
+                }
             },
             [this](int code, const QString &message, const QJsonValue &) {
                 m_activeScanId.clear();
@@ -375,6 +462,7 @@ void MainWindow::showSnapshot(const QJsonObject &snapshot) {
         showError(QStringLiteral("Ядро вернуло пустой снимок."));
         return;
     }
+    m_currentSnapshotId = snapshot.value(QStringLiteral("id")).toString();
 
     QString serverInfo = QStringLiteral("Сервер: %1").arg(snapshot.value(QStringLiteral("server")).toString());
     const QJsonObject system = snapshot.value(QStringLiteral("system")).toObject();
@@ -477,19 +565,453 @@ void MainWindow::renderFindings(const QJsonArray &findings) {
     m_findingsTable->resizeRowsToContents();
 }
 
+void MainWindow::onServerChanged(int index) {
+    if (m_updatingHistory || index < 0 || !m_coreReady || m_scanning) {
+        return;
+    }
+    const QString alias = m_serverCombo->currentText().trimmed();
+    if (alias.isEmpty()) {
+        return;
+    }
+    clearResults();
+    loadHistory(alias, QString(), false);
+}
+
+void MainWindow::loadHistory(const QString &alias, const QString &selectId, bool autoCompare) {
+    const QString trimmed = alias.trimmed();
+    if (trimmed.isEmpty() || !m_coreReady) {
+        return;
+    }
+    m_client->request(
+        QStringLiteral("snapshot.list"),
+        QJsonObject{
+            {QStringLiteral("server"), trimmed},
+            {QStringLiteral("limit"), 20},
+        },
+        [this, trimmed, selectId, autoCompare](const QJsonObject &result) {
+            if (m_serverCombo->currentText().trimmed() != trimmed) {
+                return;
+            }
+            const QJsonArray snapshots = result.value(QStringLiteral("snapshots")).toArray();
+            populateHistory(snapshots, selectId);
+            if (snapshots.isEmpty()) {
+                clearDiff();
+                return;
+            }
+            const QString newId = m_historyCombo->currentData().toString();
+            if (selectId.isEmpty()) {
+                if (!newId.isEmpty()) {
+                    selectHistorySnapshot(newId);
+                }
+                return;
+            }
+            if (autoCompare) {
+                const QString baseId = m_baselineCombo->currentData().toString();
+                if (!baseId.isEmpty() && baseId != newId) {
+                    requestDiff(baseId, newId);
+                } else {
+                    clearDiff();
+                }
+            }
+        },
+        [this](int code, const QString &message, const QJsonValue &) {
+            statusBar()->showMessage(friendlyError(code, message), 5000);
+        });
+}
+
+void MainWindow::populateHistory(const QJsonArray &snapshots, const QString &selectId) {
+    m_updatingHistory = true;
+    const QString prevHistory = m_historyCombo->currentData().toString();
+    const QString prevBaseline = m_baselineCombo->currentData().toString();
+    m_historyCombo->clear();
+    m_baselineCombo->clear();
+
+    for (const QJsonValue &value : snapshots) {
+        const QJsonObject meta = value.toObject();
+        const QString id = meta.value(QStringLiteral("id")).toString();
+        if (id.isEmpty()) {
+            continue;
+        }
+        const QString when = formatSnapshotTime(meta.value(QStringLiteral("collected_at")).toString());
+        const QString status = snapshotStatusLabel(meta.value(QStringLiteral("status")).toString());
+        const int count = meta.value(QStringLiteral("findings_count")).toInt();
+        QString label = QStringLiteral("%1 · %2 · находок: %3").arg(when, status).arg(count);
+        if (meta.value(QStringLiteral("partial")).toBool()) {
+            label += QStringLiteral(" · частичный");
+        }
+        m_historyCombo->addItem(label, id);
+        m_baselineCombo->addItem(label, id);
+    }
+
+    int historyIndex = -1;
+    if (!selectId.isEmpty()) {
+        historyIndex = m_historyCombo->findData(selectId);
+    }
+    if (historyIndex < 0 && !prevHistory.isEmpty()) {
+        historyIndex = m_historyCombo->findData(prevHistory);
+    }
+    if (historyIndex < 0 && m_historyCombo->count() > 0) {
+        historyIndex = 0;
+    }
+    if (historyIndex >= 0) {
+        m_historyCombo->setCurrentIndex(historyIndex);
+    }
+
+    int baselineIndex = -1;
+    if (!prevBaseline.isEmpty()) {
+        baselineIndex = m_baselineCombo->findData(prevBaseline);
+    }
+    if (baselineIndex < 0 || m_baselineCombo->itemData(baselineIndex) == m_historyCombo->currentData()) {
+        baselineIndex = historyIndex + 1;
+        if (baselineIndex >= m_baselineCombo->count()) {
+            baselineIndex = historyIndex > 0 ? historyIndex - 1 : historyIndex;
+        }
+    }
+    if (baselineIndex >= 0 && baselineIndex < m_baselineCombo->count()) {
+        m_baselineCombo->setCurrentIndex(baselineIndex);
+    }
+    m_updatingHistory = false;
+    updateControls();
+}
+
+void MainWindow::onHistoryChanged(int index) {
+    if (m_updatingHistory || index < 0 || !m_coreReady || m_scanning) {
+        return;
+    }
+    const QString id = m_historyCombo->itemData(index).toString();
+    if (id.isEmpty()) {
+        return;
+    }
+    m_updatingHistory = true;
+    if (m_baselineCombo->currentData().toString() == id) {
+        int baselineIndex = index + 1;
+        if (baselineIndex >= m_baselineCombo->count()) {
+            baselineIndex = index > 0 ? index - 1 : index;
+        }
+        m_baselineCombo->setCurrentIndex(baselineIndex);
+    }
+    m_updatingHistory = false;
+    updateControls();
+    if (id != m_currentSnapshotId) {
+        selectHistorySnapshot(id);
+    }
+}
+
+void MainWindow::selectHistorySnapshot(const QString &snapshotId) {
+    if (snapshotId.isEmpty() || !m_coreReady) {
+        return;
+    }
+    setStatus(QStringLiteral("Загрузка снимка…"));
+    m_client->request(
+        QStringLiteral("snapshot.get"),
+        QJsonObject{{QStringLiteral("snapshot_id"), snapshotId}},
+        [this, snapshotId](const QJsonObject &result) {
+            const QJsonObject snapshot = result.value(QStringLiteral("snapshot")).toObject();
+            showSnapshot(snapshot);
+            clearDiff();
+            setStatus(QStringLiteral("Загружен снимок %1.").arg(snapshotId));
+        },
+        [this](int code, const QString &message, const QJsonValue &) {
+            showError(friendlyError(code, message));
+        });
+}
+
+void MainWindow::onCompareClicked() {
+    if (m_scanning || !m_coreReady) {
+        return;
+    }
+    const QString baseId = m_baselineCombo->currentData().toString();
+    const QString newId = m_historyCombo->currentData().toString();
+    if (baseId.isEmpty() || newId.isEmpty()) {
+        showError(QStringLiteral("Для сравнения нужно выбрать два снимка."));
+        return;
+    }
+    if (baseId == newId) {
+        showError(QStringLiteral("Выберите два разных снимка для сравнения."));
+        return;
+    }
+    requestDiff(baseId, newId);
+}
+
+void MainWindow::requestDiff(const QString &baseId, const QString &newId) {
+    setStatus(QStringLiteral("Сравнение снимков…"));
+    m_client->request(
+        QStringLiteral("diff.get"),
+        QJsonObject{
+            {QStringLiteral("base_snapshot_id"), baseId},
+            {QStringLiteral("new_snapshot_id"), newId},
+        },
+        [this](const QJsonObject &result) {
+            const QJsonObject diff = result.value(QStringLiteral("diff")).toObject();
+            showDiff(diff);
+            setStatus(QStringLiteral("Сравнение готово."));
+        },
+        [this](int code, const QString &message, const QJsonValue &) {
+            showError(friendlyError(code, message));
+        });
+}
+
+void MainWindow::showDiff(const QJsonObject &diff) {
+    if (diff.isEmpty()) {
+        showError(QStringLiteral("Ядро вернуло пустое сравнение."));
+        return;
+    }
+    renderDiff(diff);
+}
+
+void MainWindow::renderDiff(const QJsonObject &diff) {
+    m_diffTable->setRowCount(0);
+
+    auto textItem = [](const QString &text, const QString &tooltip) {
+        auto *item = new QTableWidgetItem(text);
+        item->setTextAlignment(Qt::AlignLeft | Qt::AlignTop);
+        item->setToolTip(tooltip.isEmpty() ? text : tooltip);
+        return item;
+    };
+    auto addRow = [&](const QString &change, const QString &category, const QString &what,
+                      const QString &oldText, const QString &newText, const QColor &color) {
+        const int row = m_diffTable->rowCount();
+        m_diffTable->insertRow(row);
+        auto *changeItem = new QTableWidgetItem(change);
+        changeItem->setForeground(color);
+        changeItem->setTextAlignment(Qt::AlignLeft | Qt::AlignTop);
+        QFont font = changeItem->font();
+        font.setBold(true);
+        changeItem->setFont(font);
+        QString tooltip = what;
+        if (!oldText.isEmpty()) {
+            tooltip += QStringLiteral("\nБыло: ") + oldText;
+        }
+        if (!newText.isEmpty()) {
+            tooltip += QStringLiteral("\nСтало: ") + newText;
+        }
+        changeItem->setToolTip(tooltip);
+        m_diffTable->setItem(row, 0, changeItem);
+        m_diffTable->setItem(row, 1, textItem(category, category));
+        m_diffTable->setItem(row, 2, textItem(what, tooltip));
+        m_diffTable->setItem(row, 3, textItem(oldText, oldText));
+        m_diffTable->setItem(row, 4, textItem(newText, newText));
+    };
+
+    const QJsonObject status = diff.value(QStringLiteral("status")).toObject();
+    const QJsonObject findings = diff.value(QStringLiteral("findings")).toObject();
+    const QJsonArray added = findings.value(QStringLiteral("added")).toArray();
+    const QJsonArray removed = findings.value(QStringLiteral("removed")).toArray();
+    const QJsonArray changed = findings.value(QStringLiteral("changed")).toArray();
+    const QJsonArray facts = diff.value(QStringLiteral("facts")).toArray();
+    const QJsonArray warnings = diff.value(QStringLiteral("warnings")).toArray();
+
+    for (const QJsonValue &value : added) {
+        const QJsonObject finding = value.toObject();
+        addRow(QStringLiteral("Новая находка"),
+               QStringLiteral("Находки"),
+               finding.value(QStringLiteral("title")).toString(),
+               QString(),
+               findingStateText(finding),
+               QColor(0xc6, 0x28, 0x28));
+    }
+    for (const QJsonValue &value : removed) {
+        const QJsonObject finding = value.toObject();
+        addRow(QStringLiteral("Находка исчезла"),
+               QStringLiteral("Находки"),
+               finding.value(QStringLiteral("title")).toString(),
+               findingStateText(finding),
+               QString(),
+               QColor(0x2e, 0x7d, 0x32));
+    }
+    for (const QJsonValue &value : changed) {
+        const QJsonObject change = value.toObject();
+        const QJsonObject oldFinding = change.value(QStringLiteral("old")).toObject();
+        const QJsonObject newFinding = change.value(QStringLiteral("new")).toObject();
+        QString title = newFinding.value(QStringLiteral("title")).toString();
+        if (title.isEmpty()) {
+            title = oldFinding.value(QStringLiteral("title")).toString();
+        }
+        addRow(QStringLiteral("Находка изменилась"),
+               QStringLiteral("Находки"),
+               title,
+               findingStateText(oldFinding),
+               findingStateText(newFinding),
+               QColor(0xef, 0x6c, 0x00));
+    }
+    for (const QJsonValue &value : facts) {
+        const QJsonObject fact = value.toObject();
+        const QString change = fact.value(QStringLiteral("change")).toString();
+        QString what = fact.value(QStringLiteral("name")).toString();
+        const QString note = fact.value(QStringLiteral("note")).toString();
+        if (!note.isEmpty()) {
+            what += QStringLiteral(" (%1)").arg(note);
+        }
+        QColor color(0x54, 0x6e, 0x7a);
+        if (change == QStringLiteral("added")) {
+            color = QColor(0xc6, 0x28, 0x28);
+        } else if (change == QStringLiteral("removed")) {
+            color = QColor(0x2e, 0x7d, 0x32);
+        } else if (change == QStringLiteral("changed")) {
+            color = QColor(0xef, 0x6c, 0x00);
+        }
+        addRow(changeLabel(change),
+               categoryLabel(fact.value(QStringLiteral("category")).toString()),
+               what,
+               fact.value(QStringLiteral("old")).toString(),
+               fact.value(QStringLiteral("new")).toString(),
+               color);
+    }
+    m_diffTable->resizeRowsToContents();
+
+    const int findingChangeCount = static_cast<int>(added.size() + removed.size() + changed.size());
+    const int factCount = static_cast<int>(facts.size());
+    const int totalChanges = findingChangeCount + factCount;
+
+    QString statusLine;
+    if (status.value(QStringLiteral("changed")).toBool()) {
+        statusLine = QStringLiteral("Статус: %1 → %2")
+                         .arg(snapshotStatusLabel(status.value(QStringLiteral("base")).toString()),
+                              snapshotStatusLabel(status.value(QStringLiteral("new")).toString()));
+    } else {
+        statusLine = QStringLiteral("Статус без изменений: %1")
+                         .arg(snapshotStatusLabel(status.value(QStringLiteral("new")).toString()));
+    }
+    QString html = QStringLiteral("<b>Изменения между снимками</b><br>%1<br>"
+                                  "Новых находок: %2 · исчезло: %3 · изменилось находок: %4 · изменений фактов: %5")
+                       .arg(statusLine.toHtmlEscaped())
+                       .arg(static_cast<int>(added.size()))
+                       .arg(static_cast<int>(removed.size()))
+                       .arg(static_cast<int>(changed.size()))
+                       .arg(factCount);
+    if (totalChanges == 0) {
+        html += QStringLiteral("<br>Существенных изменений не найдено.");
+    }
+    for (const QJsonValue &value : warnings) {
+        const QString warning = value.toString();
+        if (!warning.isEmpty()) {
+            html += QStringLiteral("<br>Внимание: %1").arg(warning.toHtmlEscaped());
+        }
+    }
+    m_diffSummaryLabel->setText(html);
+    m_diffSummaryLabel->setStyleSheet(QStringLiteral("color: #333;"));
+    m_tabs->setTabText(1, totalChanges > 0 ? QStringLiteral("Изменения (%1)").arg(totalChanges)
+                                           : QStringLiteral("Изменения"));
+}
+
+QString MainWindow::snapshotStatusLabel(const QString &status) {
+    if (status == QStringLiteral("risk")) {
+        return QStringLiteral("риск");
+    }
+    if (status == QStringLiteral("attention")) {
+        return QStringLiteral("внимание");
+    }
+    if (status == QStringLiteral("ok")) {
+        return QStringLiteral("ok");
+    }
+    return status;
+}
+
+QString MainWindow::formatSnapshotTime(const QString &iso) {
+    QDateTime dt = QDateTime::fromString(iso, Qt::ISODate);
+    if (!dt.isValid()) {
+        dt = QDateTime::fromString(iso, Qt::ISODateWithMs);
+    }
+    if (!dt.isValid()) {
+        return iso;
+    }
+    return dt.toLocalTime().toString(QStringLiteral("yyyy-MM-dd HH:mm"));
+}
+
+QString MainWindow::categoryLabel(const QString &category) {
+    if (category == QStringLiteral("system")) {
+        return QStringLiteral("Система");
+    }
+    if (category == QStringLiteral("ssh")) {
+        return QStringLiteral("SSH");
+    }
+    if (category == QStringLiteral("users")) {
+        return QStringLiteral("Пользователи");
+    }
+    if (category == QStringLiteral("ports")) {
+        return QStringLiteral("Порты");
+    }
+    if (category == QStringLiteral("firewall")) {
+        return QStringLiteral("Фаервол");
+    }
+    if (category == QStringLiteral("ssh_keys")) {
+        return QStringLiteral("SSH-ключи");
+    }
+    if (category == QStringLiteral("cron")) {
+        return QStringLiteral("Cron");
+    }
+    if (category == QStringLiteral("packages")) {
+        return QStringLiteral("Обновления");
+    }
+    if (category == QStringLiteral("docker")) {
+        return QStringLiteral("Docker");
+    }
+    if (category == QStringLiteral("resources")) {
+        return QStringLiteral("Ресурсы");
+    }
+    if (category == QStringLiteral("auth_log")) {
+        return QStringLiteral("Журнал входов");
+    }
+    if (category == QStringLiteral("services")) {
+        return QStringLiteral("Сервисы");
+    }
+    return category;
+}
+
+QString MainWindow::changeLabel(const QString &change) {
+    if (change == QStringLiteral("added")) {
+        return QStringLiteral("Добавлено");
+    }
+    if (change == QStringLiteral("removed")) {
+        return QStringLiteral("Удалено");
+    }
+    if (change == QStringLiteral("changed")) {
+        return QStringLiteral("Изменено");
+    }
+    if (change == QStringLiteral("unknown")) {
+        return QStringLiteral("Неизвестно");
+    }
+    return change;
+}
+
+QString MainWindow::findingStateText(const QJsonObject &finding) {
+    QStringList parts;
+    parts << severityLabel(finding.value(QStringLiteral("severity")).toString());
+    QStringList evidence;
+    for (const QJsonValue &item : finding.value(QStringLiteral("evidence")).toArray()) {
+        const QString text = item.toString();
+        if (!text.isEmpty()) {
+            evidence << text;
+        }
+    }
+    if (!evidence.isEmpty()) {
+        parts << evidence.join(QStringLiteral("; "));
+    }
+    return parts.join(QStringLiteral(" · "));
+}
+
 void MainWindow::setBusy(bool busy) {
     m_scanning = busy;
-    const bool canInteract = !busy && m_coreReady;
-    m_scanButton->setEnabled(canInteract);
     m_scanButton->setText(busy ? QStringLiteral("Проверка…") : QStringLiteral("Проверить"));
-    m_serverCombo->setEnabled(canInteract);
-    m_redactCheck->setEnabled(canInteract);
     m_progressBar->setVisible(busy);
     if (busy) {
         m_progressBar->setRange(0, 100);
         m_progressBar->setValue(0);
         m_progressBar->setFormat(QStringLiteral("0%"));
     }
+    updateControls();
+}
+
+void MainWindow::updateControls() {
+    const bool canInteract = !m_scanning && m_coreReady;
+    m_scanButton->setEnabled(canInteract);
+    m_serverCombo->setEnabled(canInteract);
+    m_redactCheck->setEnabled(canInteract);
+    m_historyCombo->setEnabled(canInteract && m_historyCombo->count() > 0);
+    m_baselineCombo->setEnabled(canInteract && m_baselineCombo->count() > 0);
+    const QString baseId = m_baselineCombo->currentData().toString();
+    const QString newId = m_historyCombo->currentData().toString();
+    m_compareButton->setEnabled(canInteract && !baseId.isEmpty() && !newId.isEmpty() && baseId != newId);
 }
 
 void MainWindow::clearResults() {
@@ -499,6 +1021,15 @@ void MainWindow::clearResults() {
     m_serverLabel->clear();
     m_progressBar->setValue(0);
     m_progressBar->setFormat(QStringLiteral("0%"));
+    m_currentSnapshotId.clear();
+    clearDiff();
+}
+
+void MainWindow::clearDiff() {
+    m_diffTable->setRowCount(0);
+    m_diffSummaryLabel->setText(QStringLiteral("Сравнение появится после выбора базового снимка и нажатия «Сравнить»."));
+    m_diffSummaryLabel->setStyleSheet(QString());
+    m_tabs->setTabText(1, QStringLiteral("Изменения"));
 }
 
 void MainWindow::setStatus(const QString &text, bool error) {

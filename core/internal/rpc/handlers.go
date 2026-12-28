@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"vps-logs-viewer/core/internal/diff"
 	"vps-logs-viewer/core/internal/model"
 	"vps-logs-viewer/core/internal/redact"
 	"vps-logs-viewer/core/internal/rules"
@@ -66,6 +67,7 @@ func (s *Server) handleHandshake(raw json.RawMessage) outcome {
 			"redaction":   true,
 			"llm":         false,
 			"persistence": true,
+			"diff":        true,
 		},
 		Methods: supportedMethods,
 	}}
@@ -544,6 +546,48 @@ func (s *Server) handleFindingList(raw json.RawMessage) outcome {
 		findings = append(findings, f)
 	}
 	return outcome{result: findingListResult{Findings: findings, Summary: snap.Summary}}
+}
+
+type diffGetParams struct {
+	BaseSnapshotID string `json:"base_snapshot_id"`
+	NewSnapshotID  string `json:"new_snapshot_id"`
+}
+
+type diffGetResult struct {
+	Diff *diff.Result `json:"diff"`
+}
+
+func (s *Server) handleDiffGet(raw json.RawMessage) outcome {
+	var p diffGetParams
+	if e := decodeParams(raw, &p); e != nil {
+		return outcome{err: e}
+	}
+	p.BaseSnapshotID = strings.TrimSpace(p.BaseSnapshotID)
+	p.NewSnapshotID = strings.TrimSpace(p.NewSnapshotID)
+	if p.BaseSnapshotID == "" {
+		return outcome{err: newError(CodeValidation, "base_snapshot_id is required", nil)}
+	}
+	if p.NewSnapshotID == "" {
+		return outcome{err: newError(CodeValidation, "new_snapshot_id is required", nil)}
+	}
+
+	base, rpcErr := s.snapshotByID(p.BaseSnapshotID)
+	if rpcErr != nil {
+		return outcome{err: rpcErr}
+	}
+	next, rpcErr := s.snapshotByID(p.NewSnapshotID)
+	if rpcErr != nil {
+		return outcome{err: rpcErr}
+	}
+
+	result, err := diff.Compare(base, next)
+	if err != nil {
+		if errors.Is(err, diff.ErrServerMismatch) {
+			return outcome{err: newError(CodeValidation, err.Error(), nil)}
+		}
+		return outcome{err: newError(CodeInternalError, "diff snapshots: "+err.Error(), nil)}
+	}
+	return outcome{result: diffGetResult{Diff: result}}
 }
 
 func validSeverity(s string) bool {
