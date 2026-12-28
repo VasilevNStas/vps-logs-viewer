@@ -4,13 +4,13 @@
 #include "MainWindow.h"
 #include "rpc/JsonRpcClient.h"
 
+#include <QComboBox>
 #include <QCoreApplication>
 #include <QDir>
 #include <QEventLoop>
 #include <QFileInfo>
 #include <QJsonObject>
 #include <QLabel>
-#include <QLineEdit>
 #include <QPushButton>
 #include <QTableWidget>
 #include <QTimer>
@@ -154,16 +154,17 @@ void UiTest::mainWindowScanFlow() {
     MainWindow window(fakeCorePath());
     window.show();
 
-    auto *aliasEdit = window.findChild<QLineEdit *>();
+    auto *serverCombo = window.findChild<QComboBox *>();
     auto *scanButton = window.findChild<QPushButton *>();
     auto *table = window.findChild<QTableWidget *>();
-    QVERIFY(aliasEdit);
+    QVERIFY(serverCombo);
     QVERIFY(scanButton);
     QVERIFY(table);
 
     QTRY_VERIFY_WITH_TIMEOUT(scanButton->isEnabled(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(serverCombo->findText(QStringLiteral("saved-vds")) >= 0, 5000);
 
-    aliasEdit->setText(QStringLiteral("demo-vds"));
+    serverCombo->setCurrentText(QStringLiteral("demo-vds"));
     scanButton->click();
 
     QTRY_COMPARE_WITH_TIMEOUT(table->rowCount(), 2, 5000);
@@ -173,22 +174,23 @@ void UiTest::mainWindowScanFlow() {
     QVERIFY(tableContains(table, QStringLiteral("<ip>")));
     QVERIFY(!tableContains(table, QStringLiteral("203.0.113.9")));
     QTRY_VERIFY_WITH_TIMEOUT(scanButton->isEnabled(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(serverCombo->findText(QStringLiteral("demo-vds")) >= 0, 5000);
 }
 
 void UiTest::mainWindowErrorFlow() {
     MainWindow window(fakeCorePath());
     window.show();
 
-    auto *aliasEdit = window.findChild<QLineEdit *>();
+    auto *serverCombo = window.findChild<QComboBox *>();
     auto *scanButton = window.findChild<QPushButton *>();
     auto *table = window.findChild<QTableWidget *>();
-    QVERIFY(aliasEdit);
+    QVERIFY(serverCombo);
     QVERIFY(scanButton);
     QVERIFY(table);
 
     QTRY_VERIFY_WITH_TIMEOUT(scanButton->isEnabled(), 5000);
 
-    aliasEdit->setText(QStringLiteral("denied-vds"));
+    serverCombo->setCurrentText(QStringLiteral("denied-vds"));
     scanButton->click();
 
     QTRY_VERIFY_WITH_TIMEOUT(hasLabelContaining(window, QStringLiteral("SSH")), 5000);

@@ -11,8 +11,8 @@
 Ранний прототип ядра (MVP в разработке):
 
 - **Go core** (`core/`): CLI `vpslv-core scan <ssh-alias>` — собирает read-only снимок, парсит журналы, применяет детерминированные правила и выводит находки.
-- **Go core RPC** (`vpslv-core rpc`): JSON-RPC 2.0 поверх stdio (NDJSON) — `handshake`, `version`, `rules.list`, `scan.start/cancel`, `snapshot.get`, `finding.list`, уведомления `scan.progress/finished/failed`; снимки пока в памяти. См. [shared/protocol/README.md](shared/protocol/README.md).
-- **Qt UI** (`ui/`): ранний каркас на C++/Qt6 Widgets — окно с вводом SSH-алиаса, чекбоксом редакции IP/ключей, прогрессом и таблицей находок; запускает `vpslv-core rpc` через `QProcess`. Без браузера и локального HTTP. Профили серверов, история и diff пока в планах.
+- **Go core RPC** (`vpslv-core rpc`): JSON-RPC 2.0 поверх stdio (NDJSON) — `handshake`, `version`, `rules.list`, `server.list/add/remove`, `scan.start/cancel`, `snapshot.list/get`, `finding.list`, уведомления `scan.progress/finished/failed`. Профили серверов и снимки сохраняются в локальной SQLite (только алиасы, без ключей/паролей). См. [shared/protocol/README.md](shared/protocol/README.md).
+- **Qt UI** (`ui/`): C++/Qt6 Widgets окно с сохранёнными серверами, чекбоксом редакции IP/ключей, прогрессом и таблицей находок; запускает `vpslv-core rpc` через `QProcess`. Без браузера и локального HTTP. История снимков и diff в UI пока в планах.
 
 ## Сборка и запуск
 
@@ -35,6 +35,8 @@ printf '%s\n' \
 | ../bin/vpslv-core rpc
 ```
 
+База данных по умолчанию: каталог пользовательских настроек ОС (`vps-logs-viewer/vpslv.db`), файл с правами `0600`. Путь можно переопределить переменной `VPSLV_DB` (например, `VPSLV_DB=:memory:` для одноразового запуска).
+
 ### Qt UI
 
 Нужны CMake ≥ 3.21 и Qt6 Widgets/Test (проверено на Qt 6.8):
@@ -50,6 +52,8 @@ ctest --test-dir build/ui --output-on-failure
 ./build/ui/vpslv-ui
 # или явно:
 VPSLV_CORE="$PWD/bin/vpslv-core" ./build/ui/vpslv-ui
+# для отдельной/эфемерной БД:
+VPSLV_DB=:memory: VPSLV_CORE="$PWD/bin/vpslv-core" ./build/ui/vpslv-ui
 ```
 
 Если на macOS Xcode SDK новее Qt и линковка падает с `framework 'AGL' not found`, укажите совместимый SDK: `cmake -S ui -B build/ui -G Ninja -DCMAKE_PREFIX_PATH="<Qt6>" -DCMAKE_OSX_SYSROOT=/path/to/MacOSX15.sdk`.
@@ -83,6 +87,7 @@ core/                     Go core (CLI + JSON-RPC)
   internal/rules/         правила (rules.json) и движок
   internal/scan/          оркестрация сканирования
   internal/rpc/           JSON-RPC 2.0 поверх stdio + тесты
+  internal/storage/       SQLite: профили серверов и история снимков
   internal/redact/        редакция IP/ключей
 ui/                       Qt6 Widgets UI (каркас)
   rpc/                    JsonRpcClient поверх QProcess (NDJSON)

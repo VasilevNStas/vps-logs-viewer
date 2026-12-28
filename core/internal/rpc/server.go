@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"vps-logs-viewer/core/internal/model"
+	"vps-logs-viewer/core/internal/storage"
 )
 
 const ProtocolVersion = "0.1"
@@ -41,8 +42,12 @@ var supportedMethods = []string{
 	"handshake",
 	"version",
 	"rules.list",
+	"server.list",
+	"server.add",
+	"server.remove",
 	"scan.start",
 	"scan.cancel",
+	"snapshot.list",
 	"snapshot.get",
 	"finding.list",
 }
@@ -62,11 +67,12 @@ type scanJobOptions struct {
 	timeout time.Duration
 }
 
-// Server handles JSON-RPC requests for one stdio session. State (snapshots,
-// jobs) is in memory until SQLite storage is implemented.
+// Server handles JSON-RPC requests for one stdio session. Active scan jobs
+// are in memory; server profiles and snapshots are persisted in store.
 type Server struct {
 	coreVersion string
 	scanFn      ScanFunc
+	store       *storage.Store
 
 	out     io.Writer
 	writeMu sync.Mutex
@@ -74,11 +80,10 @@ type Server struct {
 	mu            sync.Mutex
 	jobs          map[string]*scanJob
 	activeTargets map[string]string
-	snapshots     map[string]*model.Snapshot
 	seq           uint64
 }
 
-func NewServer(coreVersion string, scanFn ScanFunc) *Server {
+func NewServer(coreVersion string, scanFn ScanFunc, store *storage.Store) *Server {
 	if coreVersion == "" {
 		coreVersion = "0.1.0-dev"
 	}
@@ -88,9 +93,9 @@ func NewServer(coreVersion string, scanFn ScanFunc) *Server {
 	return &Server{
 		coreVersion:   coreVersion,
 		scanFn:        scanFn,
+		store:         store,
 		jobs:          make(map[string]*scanJob),
 		activeTargets: make(map[string]string),
-		snapshots:     make(map[string]*model.Snapshot),
 	}
 }
 
@@ -221,10 +226,18 @@ func (s *Server) dispatch(ctx context.Context, req request, wg *sync.WaitGroup) 
 		return s.handleVersion(req.Params)
 	case "rules.list":
 		return s.handleRulesList(req.Params)
+	case "server.list":
+		return s.handleServerList(req.Params)
+	case "server.add":
+		return s.handleServerAdd(req.Params)
+	case "server.remove":
+		return s.handleServerRemove(req.Params)
 	case "scan.start":
 		return s.handleScanStart(ctx, req.Params, wg)
 	case "scan.cancel":
 		return s.handleScanCancel(req.Params)
+	case "snapshot.list":
+		return s.handleSnapshotList(req.Params)
 	case "snapshot.get":
 		return s.handleSnapshotGet(req.Params)
 	case "finding.list":

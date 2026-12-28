@@ -10,8 +10,8 @@
 #include <QString>
 
 class QCheckBox;
+class QComboBox;
 class QLabel;
-class QLineEdit;
 class QProgressBar;
 class QPushButton;
 class QTableWidget;
@@ -35,6 +35,9 @@ private slots:
 private:
     void setupUi();
     void sendHandshake();
+    void loadServers();
+    void startScan(const QString &alias, qint64 serverId);
+    void rememberServer(const QString &alias, qint64 serverId, const QString &name);
     void setBusy(bool busy);
     void clearResults();
     void setStatus(const QString &text, bool error = false);
@@ -50,7 +53,7 @@ private:
 
     QString m_corePath;
     JsonRpcClient *m_client = nullptr;
-    QLineEdit *m_aliasEdit = nullptr;
+    QComboBox *m_serverCombo = nullptr;
     QCheckBox *m_redactCheck = nullptr;
     QPushButton *m_scanButton = nullptr;
     QLabel *m_statusLabel = nullptr;

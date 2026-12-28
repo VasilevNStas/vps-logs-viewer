@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +19,7 @@ import (
 
 	"vps-logs-viewer/core/internal/model"
 	"vps-logs-viewer/core/internal/rules"
+	"vps-logs-viewer/core/internal/storage"
 )
 
 type testMessage struct {
@@ -30,34 +32,47 @@ type testMessage struct {
 }
 
 type testConn struct {
-	t       *testing.T
-	inW     net.Conn
-	outR    net.Conn
-	outW    net.Conn
-	reader  *bufio.Reader
-	cancel  context.CancelFunc
-	done    chan error
-	closeFn sync.Once
+	t          *testing.T
+	inW        net.Conn
+	outR       net.Conn
+	outW       net.Conn
+	reader     *bufio.Reader
+	cancel     context.CancelFunc
+	done       chan error
+	store      *storage.Store
+	closeStore bool
+	closeFn    sync.Once
 }
 
 func newTestConn(t *testing.T, scanFn ScanFunc) *testConn {
 	t.Helper()
+	store, err := storage.Open(filepath.Join(t.TempDir(), "rpc-test.db"))
+	if err != nil {
+		t.Fatalf("open test store: %v", err)
+	}
+	return newTestConnWithStore(t, scanFn, store, true)
+}
+
+func newTestConnWithStore(t *testing.T, scanFn ScanFunc, store *storage.Store, closeStore bool) *testConn {
+	t.Helper()
 	inR, inW := net.Pipe()
 	outR, outW := net.Pipe()
-	srv := NewServer("test-version", scanFn)
+	srv := NewServer("test-version", scanFn, store)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
 		done <- srv.Serve(ctx, inR, outW)
 	}()
 	c := &testConn{
-		t:      t,
-		inW:    inW,
-		outR:   outR,
-		outW:   outW,
-		reader: bufio.NewReader(outR),
-		cancel: cancel,
-		done:   done,
+		t:          t,
+		inW:        inW,
+		outR:       outR,
+		outW:       outW,
+		reader:     bufio.NewReader(outR),
+		cancel:     cancel,
+		done:       done,
+		store:      store,
+		closeStore: closeStore,
 	}
 	t.Cleanup(c.close)
 	return c
@@ -74,6 +89,11 @@ func (c *testConn) close() {
 			c.t.Errorf("rpc server did not stop")
 		}
 		_ = c.outW.Close()
+		if c.closeStore && c.store != nil {
+			if err := c.store.Close(); err != nil {
+				c.t.Errorf("close store: %v", err)
+			}
+		}
 	})
 }
 
@@ -141,6 +161,33 @@ func (c *testConn) readError(id string) *rpcError {
 	return msg.Error
 }
 
+func (c *testConn) readUntilFinished() scanFinishedParams {
+	c.t.Helper()
+	for {
+		msg := c.read()
+		if msg.Method == "scan.progress" {
+			continue
+		}
+		if msg.Method != "scan.finished" {
+			c.t.Fatalf("unexpected message while waiting for scan: method=%q error=%+v", msg.Method, msg.Error)
+		}
+		return decodeRaw[scanFinishedParams](c.t, msg.Params)
+	}
+}
+
+func simpleScanFn(snapshotID string) ScanFunc {
+	return func(ctx context.Context, target string, timeout time.Duration, progress func(string, int, int)) (*model.Snapshot, error) {
+		return &model.Snapshot{
+			SchemaVersion: model.SchemaVersion,
+			ID:            snapshotID,
+			Server:        target,
+			CollectedAt:   time.Date(2026, 12, 28, 11, 0, 0, 0, time.UTC),
+			Findings:      []model.Finding{{RuleID: "r1", Severity: "medium", Title: "test"}},
+			Summary:       model.Summary{Status: "attention", Counts: map[string]int{"medium": 1}},
+		}, nil
+	}
+}
+
 func TestHandshakeVersionRulesAndProtocolErrors(t *testing.T) {
 	c := newTestConn(t, func(context.Context, string, time.Duration, func(string, int, int)) (*model.Snapshot, error) {
 		return nil, errors.New("scan should not be called")
@@ -152,7 +199,7 @@ func TestHandshakeVersionRulesAndProtocolErrors(t *testing.T) {
 	if hs.Protocol != ProtocolVersion || hs.CoreVersion != "test-version" || hs.SchemaVersion != model.SchemaVersion {
 		t.Fatalf("unexpected handshake: %+v", hs)
 	}
-	if !hs.Capabilities["scan"] || !hs.Capabilities["redaction"] || hs.Capabilities["llm"] {
+	if !hs.Capabilities["scan"] || !hs.Capabilities["redaction"] || !hs.Capabilities["persistence"] || hs.Capabilities["llm"] {
 		t.Fatalf("unexpected capabilities: %+v", hs.Capabilities)
 	}
 	if len(hs.Methods) != len(supportedMethods) {
@@ -474,5 +521,157 @@ func TestScanErrorsCancelAndAlreadyRunning(t *testing.T) {
 	c.sendRaw(`{"jsonrpc":"2.0","id":9,"method":"scan.cancel","params":{"scan_id":"scan-2"}}`)
 	if e := c.readError("9"); e.Code != CodeScanNotFound {
 		t.Fatalf("cancel finished scan code = %d, want %d", e.Code, CodeScanNotFound)
+	}
+}
+
+func TestServersAndSnapshotList(t *testing.T) {
+	c := newTestConn(t, simpleScanFn("persist-1"))
+
+	c.sendRaw(`{"jsonrpc":"2.0","id":1,"method":"server.list"}`)
+	empty := decodeRaw[serverListResult](t, c.readResult("1").Result)
+	if len(empty.Servers) != 0 {
+		t.Fatalf("initial servers = %+v", empty.Servers)
+	}
+
+	c.sendRaw(`{"jsonrpc":"2.0","id":2,"method":"server.add","params":{"alias":"bad alias"}}`)
+	if e := c.readError("2"); e.Code != CodeValidation {
+		t.Fatalf("invalid alias code = %d, want %d", e.Code, CodeValidation)
+	}
+
+	c.sendRaw(`{"jsonrpc":"2.0","id":3,"method":"server.add","params":{"name":"Demo VPS","alias":"demo-vds"}}`)
+	srv := decodeRaw[storage.Server](t, c.readResult("3").Result)
+	if srv.ID != 1 || srv.Name != "Demo VPS" || srv.Alias != "demo-vds" {
+		t.Fatalf("server.add result = %+v", srv)
+	}
+
+	c.sendRaw(`{"jsonrpc":"2.0","id":4,"method":"server.add","params":{"name":"Demo Renamed","alias":"demo-vds"}}`)
+	srv2 := decodeRaw[storage.Server](t, c.readResult("4").Result)
+	if srv2.ID != srv.ID || srv2.Name != "Demo Renamed" {
+		t.Fatalf("server.add upsert = %+v", srv2)
+	}
+
+	c.sendRaw(`{"jsonrpc":"2.0","id":5,"method":"server.add","params":{"alias":"other-vds"}}`)
+	srv3 := decodeRaw[storage.Server](t, c.readResult("5").Result)
+	if srv3.ID == srv.ID || srv3.Name != "other-vds" || srv3.Alias != "other-vds" {
+		t.Fatalf("server.add default name = %+v", srv3)
+	}
+
+	c.sendRaw(`{"jsonrpc":"2.0","id":6,"method":"server.list"}`)
+	listed := decodeRaw[serverListResult](t, c.readResult("6").Result)
+	if len(listed.Servers) != 2 || listed.Servers[0].Name != "Demo Renamed" || listed.Servers[1].Alias != "other-vds" {
+		t.Fatalf("server.list = %+v", listed.Servers)
+	}
+
+	c.sendRaw(`{"jsonrpc":"2.0","id":7,"method":"scan.start","params":{"server_id":1}}`)
+	start := decodeRaw[scanStartResult](t, c.readResult("7").Result)
+	if start.ScanID != "scan-1" {
+		t.Fatalf("scan_id = %q, want scan-1", start.ScanID)
+	}
+	finished := c.readUntilFinished()
+	if finished.SnapshotID != "persist-1" || finished.Summary.Status != "attention" {
+		t.Fatalf("scan.finished = %+v", finished)
+	}
+
+	c.sendRaw(`{"jsonrpc":"2.0","id":8,"method":"snapshot.list"}`)
+	all := decodeRaw[snapshotListResult](t, c.readResult("8").Result)
+	if len(all.Snapshots) != 1 {
+		t.Fatalf("snapshot.list = %+v", all.Snapshots)
+	}
+	meta := all.Snapshots[0]
+	if meta.ID != "persist-1" || meta.Server != "demo-vds" || meta.Status != "attention" || meta.FindingsCount != 1 {
+		t.Fatalf("snapshot meta = %+v", meta)
+	}
+
+	c.sendRaw(`{"jsonrpc":"2.0","id":9,"method":"snapshot.list","params":{"server_id":1}}`)
+	byID := decodeRaw[snapshotListResult](t, c.readResult("9").Result)
+	if len(byID.Snapshots) != 1 || byID.Snapshots[0].ID != "persist-1" {
+		t.Fatalf("snapshot.list by server_id = %+v", byID.Snapshots)
+	}
+
+	c.sendRaw(`{"jsonrpc":"2.0","id":10,"method":"snapshot.list","params":{"server":"other-vds"}}`)
+	other := decodeRaw[snapshotListResult](t, c.readResult("10").Result)
+	if len(other.Snapshots) != 0 {
+		t.Fatalf("snapshot.list other = %+v", other.Snapshots)
+	}
+
+	c.sendRaw(`{"jsonrpc":"2.0","id":11,"method":"snapshot.list","params":{"server_id":999}}`)
+	if e := c.readError("11"); e.Code != CodeProfileNotFound {
+		t.Fatalf("snapshot.list missing server code = %d, want %d", e.Code, CodeProfileNotFound)
+	}
+
+	c.sendRaw(`{"jsonrpc":"2.0","id":12,"method":"snapshot.list","params":{"limit":101}}`)
+	if e := c.readError("12"); e.Code != CodeValidation {
+		t.Fatalf("snapshot.list bad limit code = %d, want %d", e.Code, CodeValidation)
+	}
+
+	c.sendRaw(`{"jsonrpc":"2.0","id":13,"method":"scan.start","params":{"server_id":999}}`)
+	if e := c.readError("13"); e.Code != CodeProfileNotFound {
+		t.Fatalf("scan.start missing server code = %d, want %d", e.Code, CodeProfileNotFound)
+	}
+
+	c.sendRaw(`{"jsonrpc":"2.0","id":14,"method":"server.remove","params":{"id":1}}`)
+	removed := decodeRaw[serverRemoveResult](t, c.readResult("14").Result)
+	if !removed.Removed {
+		t.Fatalf("server.remove = %+v", removed)
+	}
+
+	c.sendRaw(`{"jsonrpc":"2.0","id":15,"method":"server.remove","params":{"id":1}}`)
+	if e := c.readError("15"); e.Code != CodeProfileNotFound {
+		t.Fatalf("server.remove missing code = %d, want %d", e.Code, CodeProfileNotFound)
+	}
+
+	c.sendRaw(`{"jsonrpc":"2.0","id":16,"method":"server.list"}`)
+	remaining := decodeRaw[serverListResult](t, c.readResult("16").Result)
+	if len(remaining.Servers) != 1 || remaining.Servers[0].Alias != "other-vds" {
+		t.Fatalf("server.list after remove = %+v", remaining.Servers)
+	}
+}
+
+func TestPersistenceAcrossRestart(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "persist.db")
+	store1, err := storage.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c1 := newTestConnWithStore(t, simpleScanFn("restart-snap"), store1, false)
+
+	c1.sendRaw(`{"jsonrpc":"2.0","id":1,"method":"server.add","params":{"name":"Persisted VPS","alias":"demo-vds"}}`)
+	srv := decodeRaw[storage.Server](t, c1.readResult("1").Result)
+	if srv.ID != 1 {
+		t.Fatalf("server id = %d", srv.ID)
+	}
+	c1.sendRaw(`{"jsonrpc":"2.0","id":2,"method":"scan.start","params":{"server_id":1}}`)
+	c1.readResult("2")
+	finished := c1.readUntilFinished()
+	if finished.SnapshotID != "restart-snap" {
+		t.Fatalf("snapshot id = %q", finished.SnapshotID)
+	}
+	c1.close()
+	if err := store1.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store2, err := storage.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2 := newTestConnWithStore(t, simpleScanFn("should-not-run"), store2, true)
+
+	c2.sendRaw(`{"jsonrpc":"2.0","id":1,"method":"server.list"}`)
+	servers := decodeRaw[serverListResult](t, c2.readResult("1").Result)
+	if len(servers.Servers) != 1 || servers.Servers[0].Alias != "demo-vds" || servers.Servers[0].Name != "Persisted VPS" {
+		t.Fatalf("servers after restart = %+v", servers.Servers)
+	}
+
+	c2.sendRaw(`{"jsonrpc":"2.0","id":2,"method":"snapshot.list"}`)
+	snapshots := decodeRaw[snapshotListResult](t, c2.readResult("2").Result)
+	if len(snapshots.Snapshots) != 1 || snapshots.Snapshots[0].ID != "restart-snap" {
+		t.Fatalf("snapshots after restart = %+v", snapshots.Snapshots)
+	}
+
+	c2.sendRaw(`{"jsonrpc":"2.0","id":3,"method":"snapshot.get","params":{"snapshot_id":"restart-snap"}}`)
+	got := decodeRaw[snapshotGetResult](t, c2.readResult("3").Result)
+	if got.Snapshot == nil || got.Snapshot.Server != "demo-vds" || got.Snapshot.ID != "restart-snap" {
+		t.Fatalf("snapshot after restart = %+v", got.Snapshot)
 	}
 }

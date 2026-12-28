@@ -7,6 +7,7 @@
 
 #include <QAbstractItemView>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QFont>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -21,6 +22,7 @@
 #include <QTableWidget>
 #include <QTableWidgetItem>
 #include <QVBoxLayout>
+#include <QVariant>
 #include <QWidget>
 
 MainWindow::MainWindow(const QString &corePath, QWidget *parent)
@@ -72,12 +74,14 @@ void MainWindow::setupUi() {
     root->addWidget(subtitle);
 
     auto *inputRow = new QHBoxLayout();
-    auto *aliasLabel = new QLabel(QStringLiteral("SSH-алиас:"), central);
-    m_aliasEdit = new QLineEdit(central);
-    m_aliasEdit->setPlaceholderText(QStringLiteral("например, my-vps (алиас из ~/.ssh/config)"));
-    m_aliasEdit->setClearButtonEnabled(true);
-    m_aliasEdit->setMinimumWidth(260);
-    aliasLabel->setBuddy(m_aliasEdit);
+    auto *aliasLabel = new QLabel(QStringLiteral("Сервер:"), central);
+    m_serverCombo = new QComboBox(central);
+    m_serverCombo->setEditable(true);
+    m_serverCombo->setInsertPolicy(QComboBox::NoInsert);
+    m_serverCombo->setMinimumWidth(280);
+    m_serverCombo->lineEdit()->setPlaceholderText(QStringLiteral("SSH-алиас из ~/.ssh/config, например my-vps"));
+    m_serverCombo->lineEdit()->setClearButtonEnabled(true);
+    aliasLabel->setBuddy(m_serverCombo);
 
     m_redactCheck = new QCheckBox(QStringLiteral("Скрывать IP и ключи"), central);
     m_redactCheck->setChecked(true);
@@ -88,13 +92,13 @@ void MainWindow::setupUi() {
     m_scanButton->setMinimumWidth(120);
 
     inputRow->addWidget(aliasLabel);
-    inputRow->addWidget(m_aliasEdit, 1);
+    inputRow->addWidget(m_serverCombo, 1);
     inputRow->addWidget(m_redactCheck);
     inputRow->addWidget(m_scanButton);
     root->addLayout(inputRow);
 
     connect(m_scanButton, &QPushButton::clicked, this, &MainWindow::onScanClicked);
-    connect(m_aliasEdit, &QLineEdit::returnPressed, this, &MainWindow::onScanClicked);
+    connect(m_serverCombo->lineEdit(), &QLineEdit::returnPressed, this, &MainWindow::onScanClicked);
 
     m_progressBar = new QProgressBar(central);
     m_progressBar->setRange(0, 100);
@@ -189,23 +193,69 @@ void MainWindow::sendHandshake() {
             setStatus(QStringLiteral("Ядро готово (версия %1, протокол %2).")
                           .arg(result.value(QStringLiteral("core_version")).toString(),
                                result.value(QStringLiteral("protocol")).toString()));
-            m_summaryLabel->setText(QStringLiteral("Введите SSH-алиас и нажмите «Проверить»."));
+            m_summaryLabel->setText(QStringLiteral("Выберите сервер или введите SSH-алиас и нажмите «Проверить»."));
             m_summaryLabel->setStyleSheet(QString());
-            m_aliasEdit->setFocus();
+            loadServers();
+            m_serverCombo->setFocus();
         },
         [this](int code, const QString &message, const QJsonValue &) {
             showError(QStringLiteral("Рукопожатие не удалось: %1").arg(friendlyError(code, message)));
         });
 }
 
+void MainWindow::loadServers() {
+    m_client->request(
+        QStringLiteral("server.list"),
+        {},
+        [this](const QJsonObject &result) {
+            const QString typed = m_serverCombo->currentText();
+            m_serverCombo->clear();
+            const QJsonArray servers = result.value(QStringLiteral("servers")).toArray();
+            for (const QJsonValue &value : servers) {
+                const QJsonObject server = value.toObject();
+                const QString alias = server.value(QStringLiteral("alias")).toString();
+                const QString name = server.value(QStringLiteral("name")).toString();
+                const qint64 id = static_cast<qint64>(server.value(QStringLiteral("id")).toDouble());
+                if (alias.isEmpty()) {
+                    continue;
+                }
+                rememberServer(alias, id, name);
+            }
+            if (!typed.isEmpty()) {
+                m_serverCombo->setCurrentText(typed);
+            } else if (m_serverCombo->count() > 0) {
+                m_serverCombo->setCurrentIndex(0);
+            }
+        },
+        [this](int code, const QString &message, const QJsonValue &) {
+            statusBar()->showMessage(friendlyError(code, message), 5000);
+        });
+}
+
+void MainWindow::rememberServer(const QString &alias, qint64 serverId, const QString &name) {
+    if (alias.isEmpty()) {
+        return;
+    }
+    int index = m_serverCombo->findText(alias, Qt::MatchExactly);
+    if (index < 0) {
+        m_serverCombo->addItem(alias, QVariant::fromValue<qlonglong>(serverId));
+        index = m_serverCombo->findText(alias, Qt::MatchExactly);
+    } else {
+        m_serverCombo->setItemData(index, QVariant::fromValue<qlonglong>(serverId), Qt::UserRole);
+    }
+    if (index >= 0) {
+        m_serverCombo->setItemData(index, name.isEmpty() ? alias : name, Qt::ToolTipRole);
+    }
+}
+
 void MainWindow::onScanClicked() {
     if (m_scanning || !m_coreReady) {
         return;
     }
-    const QString alias = m_aliasEdit->text().trimmed();
+    const QString alias = m_serverCombo->currentText().trimmed();
     if (alias.isEmpty()) {
         showError(QStringLiteral("Укажите SSH-алиас (например, my-vps)."));
-        m_aliasEdit->setFocus();
+        m_serverCombo->setFocus();
         return;
     }
 
@@ -214,11 +264,38 @@ void MainWindow::onScanClicked() {
     setBusy(true);
     setStatus(QStringLiteral("Запуск проверки %1…").arg(alias));
 
-    const QJsonObject params{
-        {QStringLiteral("target"), alias},
+    const QJsonObject profileParams{
+        {QStringLiteral("name"), alias},
+        {QStringLiteral("alias"), alias},
+    };
+    m_client->request(
+        QStringLiteral("server.add"),
+        profileParams,
+        [this, alias](const QJsonObject &result) {
+            const qint64 serverId = static_cast<qint64>(result.value(QStringLiteral("id")).toDouble());
+            const QString savedAlias = result.value(QStringLiteral("alias")).toString(alias);
+            const QString name = result.value(QStringLiteral("name")).toString(alias);
+            if (serverId > 0) {
+                rememberServer(savedAlias.isEmpty() ? alias : savedAlias, serverId, name);
+            }
+            startScan(savedAlias.isEmpty() ? alias : savedAlias, serverId);
+        },
+        [this](int code, const QString &message, const QJsonValue &) {
+            setBusy(false);
+            showError(friendlyError(code, message));
+        });
+}
+
+void MainWindow::startScan(const QString &alias, qint64 serverId) {
+    QJsonObject params{
         {QStringLiteral("redact"), m_redactCheck->isChecked()},
         {QStringLiteral("timeout"), QStringLiteral("10s")},
     };
+    if (serverId > 0) {
+        params.insert(QStringLiteral("server_id"), static_cast<double>(serverId));
+    } else {
+        params.insert(QStringLiteral("target"), alias);
+    }
 
     m_client->request(
         QStringLiteral("scan.start"),
@@ -405,7 +482,7 @@ void MainWindow::setBusy(bool busy) {
     const bool canInteract = !busy && m_coreReady;
     m_scanButton->setEnabled(canInteract);
     m_scanButton->setText(busy ? QStringLiteral("Проверка…") : QStringLiteral("Проверить"));
-    m_aliasEdit->setEnabled(canInteract);
+    m_serverCombo->setEnabled(canInteract);
     m_redactCheck->setEnabled(canInteract);
     m_progressBar->setVisible(busy);
     if (busy) {
