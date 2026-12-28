@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: '0 3 * * *'
   workflow_dispatch:
 
 permissions:
@@ -24,8 +26,6 @@ jobs:
         include:
           - id: linux
             runner: ubuntu-22.04
-          - id: macos
-            runner: macos-15-intel
           - id: windows
             runner: windows-2022
     steps:
@@ -80,6 +80,51 @@ jobs:
           path: core/coverage.out
           retention-days: 7
           if-no-files-found: error
+
+      - name: go vet
+        working-directory: core
+        run: go vet ./...
+
+      - name: go build
+        working-directory: core
+        run: go build ./...
+
+  # GitHub-hosted macOS capacity is constrained (Dec 2026): jobs often queue
+  # ~10-15 min and are cancelled before getting a runner. Keep macOS coverage
+  # on main/nightly/manual runs, not as a PR merge blocker until capacity recovers.
+  macos:
+    name: core (macos)
+    if: github.event_name != 'pull_request'
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (supports SHA-256 repos)
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.x'
+          cache: true
+          cache-dependency-path: core/go.sum
+
+      - name: gofmt
+        working-directory: core
+        shell: bash
+        run: test -z "$(gofmt -l .)"
+
+      - name: go mod hygiene
+        working-directory: core
+        shell: bash
+        run: |
+          go mod tidy -diff
+          go mod verify
+
+      - name: go test
+        working-directory: core
+        run: go test -shuffle=on -count=1 ./...
 
       - name: go vet
         working-directory: core
