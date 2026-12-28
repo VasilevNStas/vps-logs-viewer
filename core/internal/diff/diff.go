@@ -76,21 +76,6 @@ var categoryOrder = []string{
 	"services",
 }
 
-var probeForCategory = map[string]string{
-	"system":    "system",
-	"ssh":       "sshd_config",
-	"users":     "users",
-	"ports":     "ports",
-	"firewall":  "firewall",
-	"ssh_keys":  "ssh_keys",
-	"cron":      "cron",
-	"packages":  "packages",
-	"docker":    "docker",
-	"resources": "resources",
-	"auth_log":  "auth",
-	"services":  "services",
-}
-
 var probesForRule = map[string][]string{
 	"ssh_root_login_enabled":     {"sshd_config"},
 	"ssh_password_auth_enabled":  {"sshd_config"},
