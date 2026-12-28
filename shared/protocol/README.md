@@ -27,16 +27,18 @@ On stdin EOF or cancellation the core cancels in-flight scans and waits for thei
 | `snapshot.list` | `{server?, server_id?, limit?}` | `{snapshots: [{id, server, collected_at, status, partial, duration_ms, findings_count}...]}` |
 | `snapshot.get` | `{snapshot_id}` | `{snapshot}` |
 | `finding.list` | `{snapshot_id, severity?, rule_id?}` | `{findings, summary}` |
+| `diff.get` | `{base_snapshot_id, new_snapshot_id}` | `{diff: {base_snapshot_id, new_snapshot_id, server, base_partial, new_partial, status, findings, facts, warnings?}}` |
 
 Notes:
 
-- `handshake.protocol` must be `"0.1"`.
+- `handshake.protocol` must be `"0.1"`; capabilities include `scan`, `redaction`, `persistence`, `diff` and `llm: false`.
 - `server.add` validates `alias` like the CLI target, defaults `name` to `alias`, and updates `name` if the alias already exists.
 - `scan.start` resolves `server_id` to the profile alias; legacy `target` is still accepted when `server_id` is absent. `timeout` is a Go duration string such as `"10s"` (default `10s`).
 - `scan.start.redact` redacts IPv4 addresses and SSH keys before the snapshot is stored and returned.
 - Only one active scan per target is allowed at a time (`-32020`).
 - `snapshot.list` returns newest first; `limit` defaults to 20 (max 100). `server` filters by alias; `server_id` resolves the profile first.
 - `snapshot_id` collisions get a numeric suffix (`-2`, etc.); each stored snapshot stays retrievable.
+- `diff.get` compares two snapshots of the same server; different servers return `-32011`. `status` is `{base, new, changed}`; `findings` has `{added, removed, changed}` (changed entries contain `old`/`new` findings); `facts` entries are `{category, change, name, old?, new?, note?}` with `change` one of `added`, `removed`, `changed`, `unknown`. If a snapshot is partial (`partial: true`), facts depending on an unavailable probe are reported as `unknown` instead of false removals, and affected finding removals are skipped with a warning in `warnings`.
 
 ## Notifications (core -> UI)
 

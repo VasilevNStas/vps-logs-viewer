@@ -8,12 +8,15 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QMap>
 #include <QString>
 #include <QStringList>
 
+#include <algorithm>
 #include <iostream>
 #include <map>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -50,7 +53,8 @@ void sendNotification(const QString &method, const QJsonObject &params) {
     sendJson(notification);
 }
 
-QJsonObject makeSnapshot(const QString &target, bool redact, const QString &snapshotId) {
+QJsonObject makeSnapshot(const QString &target, bool redact, const QString &snapshotId,
+                         const QString &collectedAt, int scanNumber) {
     const QString title = redact ? QStringLiteral("Updates on <ip>") : QStringLiteral("Updates on 203.0.113.9");
     const QString evidence = redact ? QStringLiteral("from <ip>") : QStringLiteral("from 203.0.113.9");
 
@@ -72,23 +76,59 @@ QJsonObject makeSnapshot(const QString &target, bool redact, const QString &snap
         {QStringLiteral("recommendation"), QStringLiteral("Add user to systemd-journal.")},
     };
 
+    QJsonArray findings{finding1, finding2};
+    QJsonArray ports{QJsonObject{
+        {QStringLiteral("protocol"), QStringLiteral("tcp")},
+        {QStringLiteral("address"), QStringLiteral("0.0.0.0")},
+        {QStringLiteral("port"), 443},
+        {QStringLiteral("public"), true},
+    }};
+
+    int high = 0;
+    int medium = 1;
+    int low = 1;
+    QString status = QStringLiteral("attention");
+    if (scanNumber >= 2) {
+        ports.append(QJsonObject{
+            {QStringLiteral("protocol"), QStringLiteral("tcp")},
+            {QStringLiteral("address"), QStringLiteral("0.0.0.0")},
+            {QStringLiteral("port"), 3306},
+            {QStringLiteral("public"), true},
+        });
+        findings.append(QJsonObject{
+            {QStringLiteral("rule_id"), QStringLiteral("risky_exposed_port")},
+            {QStringLiteral("severity"), QStringLiteral("high")},
+            {QStringLiteral("category"), QStringLiteral("network")},
+            {QStringLiteral("title"), QStringLiteral("Database port is public")},
+            {QStringLiteral("summary"), QStringLiteral("MySQL is reachable from the internet.")},
+            {QStringLiteral("recommendation"), QStringLiteral("Close port 3306 in the firewall.")},
+            {QStringLiteral("evidence"), QJsonArray{QStringLiteral("mysql/tcp (3306)")}},
+        });
+        high = 1;
+        status = QStringLiteral("risk");
+    }
+
     QJsonObject summary{
-        {QStringLiteral("status"), QStringLiteral("attention")},
+        {QStringLiteral("status"), status},
         {QStringLiteral("counts"),
          QJsonObject{
              {QStringLiteral("critical"), 0},
-             {QStringLiteral("high"), 0},
-             {QStringLiteral("medium"), 1},
-             {QStringLiteral("low"), 1},
+             {QStringLiteral("high"), high},
+             {QStringLiteral("medium"), medium},
+             {QStringLiteral("low"), low},
              {QStringLiteral("info"), 0},
          }},
         {QStringLiteral("events"), 0},
+    };
+    QJsonObject facts{
+        {QStringLiteral("open_ports"), ports},
     };
 
     return QJsonObject{
         {QStringLiteral("schema_version"), QStringLiteral("0.1")},
         {QStringLiteral("id"), snapshotId},
         {QStringLiteral("server"), target},
+        {QStringLiteral("collected_at"), collectedAt},
         {QStringLiteral("partial"), false},
         {QStringLiteral("system"),
          QJsonObject{
@@ -96,9 +136,9 @@ QJsonObject makeSnapshot(const QString &target, bool redact, const QString &snap
              {QStringLiteral("os_id"), QStringLiteral("fake")},
              {QStringLiteral("kernel"), QStringLiteral("6.0.0-fake")},
          }},
-        {QStringLiteral("facts"), QJsonObject{}},
+        {QStringLiteral("facts"), facts},
         {QStringLiteral("events"), QJsonArray{}},
-        {QStringLiteral("findings"), QJsonArray{finding1, finding2}},
+        {QStringLiteral("findings"), findings},
         {QStringLiteral("summary"), summary},
     };
 }
@@ -117,14 +157,158 @@ QJsonObject serverJson(const FakeServer &server) {
     };
 }
 
+QJsonObject snapshotMeta(const QJsonObject &snapshot) {
+    const QJsonObject summary = snapshot.value(QStringLiteral("summary")).toObject();
+    return QJsonObject{
+        {QStringLiteral("id"), snapshot.value(QStringLiteral("id"))},
+        {QStringLiteral("server"), snapshot.value(QStringLiteral("server"))},
+        {QStringLiteral("collected_at"), snapshot.value(QStringLiteral("collected_at"))},
+        {QStringLiteral("status"), summary.value(QStringLiteral("status"))},
+        {QStringLiteral("partial"), snapshot.value(QStringLiteral("partial"))},
+        {QStringLiteral("duration_ms"), 12},
+        {QStringLiteral("findings_count"), snapshot.value(QStringLiteral("findings")).toArray().size()},
+    };
+}
+
+QMap<QString, QJsonObject> findingsByRule(const QJsonObject &snapshot) {
+    QMap<QString, QJsonObject> out;
+    for (const QJsonValue &value : snapshot.value(QStringLiteral("findings")).toArray()) {
+        const QJsonObject finding = value.toObject();
+        out.insert(finding.value(QStringLiteral("rule_id")).toString(), finding);
+    }
+    return out;
+}
+
+QString compactJson(const QJsonObject &object) {
+    return QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
+}
+
+QMap<QString, QString> portsMap(const QJsonObject &snapshot) {
+    QMap<QString, QString> out;
+    const QJsonObject facts = snapshot.value(QStringLiteral("facts")).toObject();
+    for (const QJsonValue &value : facts.value(QStringLiteral("open_ports")).toArray()) {
+        const QJsonObject port = value.toObject();
+        QString proto = port.value(QStringLiteral("protocol")).toString().toLower();
+        if (proto.isEmpty()) {
+            proto = QStringLiteral("tcp");
+        }
+        QString addr = port.value(QStringLiteral("address")).toString();
+        if (addr.isEmpty()) {
+            addr = QStringLiteral("*");
+        }
+        const QString name = QStringLiteral("%1 %2 на %3")
+                                 .arg(proto)
+                                 .arg(port.value(QStringLiteral("port")).toInt())
+                                 .arg(addr);
+        out.insert(name, port.value(QStringLiteral("public")).toBool() ? QStringLiteral("открыт наружу")
+                                                                      : QStringLiteral("локальный"));
+    }
+    return out;
+}
+
+QJsonObject makeDiff(const QJsonObject &base, const QJsonObject &next) {
+    QJsonArray addedFindings;
+    QJsonArray removedFindings;
+    QJsonArray changedFindings;
+
+    const QMap<QString, QJsonObject> baseFindings = findingsByRule(base);
+    const QMap<QString, QJsonObject> nextFindings = findingsByRule(next);
+
+    for (auto it = baseFindings.constBegin(); it != baseFindings.constEnd(); ++it) {
+        auto nextIt = nextFindings.constFind(it.key());
+        if (nextIt == nextFindings.constEnd()) {
+            removedFindings.append(it.value());
+            continue;
+        }
+        if (compactJson(it.value()) != compactJson(nextIt.value())) {
+            const QJsonObject oldFinding = it.value();
+            const QJsonObject newFinding = nextIt.value();
+            changedFindings.append(QJsonObject{
+                {QStringLiteral("rule_id"), it.key()},
+                {QStringLiteral("severity_changed"),
+                 oldFinding.value(QStringLiteral("severity")).toString() != newFinding.value(QStringLiteral("severity")).toString()},
+                {QStringLiteral("evidence_changed"),
+                 compactJson(QJsonObject{{QStringLiteral("e"), oldFinding.value(QStringLiteral("evidence"))}}) !=
+                     compactJson(QJsonObject{{QStringLiteral("e"), newFinding.value(QStringLiteral("evidence"))}})},
+                {QStringLiteral("old"), oldFinding},
+                {QStringLiteral("new"), newFinding},
+            });
+        }
+    }
+    for (auto it = nextFindings.constBegin(); it != nextFindings.constEnd(); ++it) {
+        if (!baseFindings.contains(it.key())) {
+            addedFindings.append(it.value());
+        }
+    }
+
+    QJsonArray factsChanges;
+    const QMap<QString, QString> basePorts = portsMap(base);
+    const QMap<QString, QString> nextPorts = portsMap(next);
+    QStringList portNames = basePorts.keys();
+    for (const QString &name : nextPorts.keys()) {
+        if (!portNames.contains(name)) {
+            portNames << name;
+        }
+    }
+    std::sort(portNames.begin(), portNames.end());
+    for (const QString &name : portNames) {
+        const QString oldValue = basePorts.value(name);
+        const QString newValue = nextPorts.value(name);
+        if (!basePorts.contains(name) && nextPorts.contains(name)) {
+            factsChanges.append(QJsonObject{
+                {QStringLiteral("category"), QStringLiteral("ports")},
+                {QStringLiteral("change"), QStringLiteral("added")},
+                {QStringLiteral("name"), name},
+                {QStringLiteral("new"), newValue},
+            });
+        } else if (basePorts.contains(name) && !nextPorts.contains(name)) {
+            factsChanges.append(QJsonObject{
+                {QStringLiteral("category"), QStringLiteral("ports")},
+                {QStringLiteral("change"), QStringLiteral("removed")},
+                {QStringLiteral("name"), name},
+                {QStringLiteral("old"), oldValue},
+            });
+        } else if (basePorts.contains(name) && nextPorts.contains(name) && oldValue != newValue) {
+            factsChanges.append(QJsonObject{
+                {QStringLiteral("category"), QStringLiteral("ports")},
+                {QStringLiteral("change"), QStringLiteral("changed")},
+                {QStringLiteral("name"), name},
+                {QStringLiteral("old"), oldValue},
+                {QStringLiteral("new"), newValue},
+            });
+        }
+    }
+
+    const QString baseStatus = base.value(QStringLiteral("summary")).toObject().value(QStringLiteral("status")).toString();
+    const QString nextStatus = next.value(QStringLiteral("summary")).toObject().value(QStringLiteral("status")).toString();
+
+    return QJsonObject{
+        {QStringLiteral("base_snapshot_id"), base.value(QStringLiteral("id"))},
+        {QStringLiteral("new_snapshot_id"), next.value(QStringLiteral("id"))},
+        {QStringLiteral("server"), next.value(QStringLiteral("server"))},
+        {QStringLiteral("base_partial"), base.value(QStringLiteral("partial"))},
+        {QStringLiteral("new_partial"), next.value(QStringLiteral("partial"))},
+        {QStringLiteral("status"),
+         QJsonObject{
+             {QStringLiteral("base"), baseStatus},
+             {QStringLiteral("new"), nextStatus},
+             {QStringLiteral("changed"), baseStatus != nextStatus},
+         }},
+        {QStringLiteral("findings"),
+         QJsonObject{
+             {QStringLiteral("added"), addedFindings},
+             {QStringLiteral("removed"), removedFindings},
+             {QStringLiteral("changed"), changedFindings},
+         }},
+        {QStringLiteral("facts"), factsChanges},
+    };
+}
+
 } // namespace
 
 int main() {
-    bool haveSnapshot = false;
-    QJsonObject snapshot;
-    QString snapshotId;
-
     qint64 nextServerId = 1;
+    int scanSeq = 0;
     std::map<qint64, FakeServer> servers;
     std::map<QString, qint64> aliasToId;
     auto addServer = [&](const QString &name, const QString &alias) {
@@ -139,6 +323,13 @@ int main() {
         return server;
     };
     addServer(QStringLiteral("Saved VPS"), QStringLiteral("saved-vds"));
+
+    std::map<QString, QJsonObject> snapshots;
+    std::vector<QString> snapshotOrder;
+    auto findSnapshot = [&](const QString &id) -> QJsonObject {
+        auto it = snapshots.find(id);
+        return it == snapshots.end() ? QJsonObject{} : it->second;
+    };
 
     std::string rawLine;
     while (std::getline(std::cin, rawLine)) {
@@ -182,6 +373,7 @@ int main() {
                      {QStringLiteral("redaction"), true},
                      {QStringLiteral("llm"), false},
                      {QStringLiteral("persistence"), true},
+                     {QStringLiteral("diff"), true},
                  }},
                 {QStringLiteral("methods"),
                  QJsonArray{
@@ -196,6 +388,7 @@ int main() {
                      QStringLiteral("snapshot.list"),
                      QStringLiteral("snapshot.get"),
                      QStringLiteral("finding.list"),
+                     QStringLiteral("diff.get"),
                  }},
             });
         } else if (method == QStringLiteral("version")) {
@@ -208,8 +401,8 @@ int main() {
             replyResult(QJsonObject{{QStringLiteral("rules"), QJsonArray{}}});
         } else if (method == QStringLiteral("server.list")) {
             QJsonArray list;
-            for (const auto &[id, server] : servers) {
-                Q_UNUSED(id);
+            for (const auto &[serverId, server] : servers) {
+                Q_UNUSED(serverId);
                 list.append(serverJson(server));
             }
             replyResult(QJsonObject{{QStringLiteral("servers"), list}});
@@ -222,8 +415,8 @@ int main() {
             }
             replyResult(serverJson(addServer(name, alias)));
         } else if (method == QStringLiteral("server.remove")) {
-            const qint64 id = static_cast<qint64>(params.value(QStringLiteral("id")).toDouble());
-            auto it = servers.find(id);
+            const qint64 serverId = static_cast<qint64>(params.value(QStringLiteral("id")).toDouble());
+            auto it = servers.find(serverId);
             if (it == servers.end()) {
                 replyError(-32010, QStringLiteral("server profile not found"));
                 continue;
@@ -246,10 +439,15 @@ int main() {
                 replyError(-32001, QStringLiteral("Permission denied (publickey)."));
                 continue;
             }
-            const QString scanId = QStringLiteral("scan-1");
-            snapshotId = QStringLiteral("fake-snap-1");
-            snapshot = makeSnapshot(target, params.value(QStringLiteral("redact")).toBool(), snapshotId);
-            haveSnapshot = true;
+            ++scanSeq;
+            const QString scanId = QStringLiteral("scan-%1").arg(scanSeq);
+            const QString snapId = QStringLiteral("fake-snap-%1").arg(scanSeq);
+            const QString collectedAt = QStringLiteral("2026-12-28T11:%1:00Z")
+                                            .arg(scanSeq - 1, 2, 10, QLatin1Char('0'));
+            const QJsonObject snapshot = makeSnapshot(target, params.value(QStringLiteral("redact")).toBool(),
+                                                      snapId, collectedAt, scanSeq);
+            snapshots[snapId] = snapshot;
+            snapshotOrder.push_back(snapId);
 
             replyResult(QJsonObject{
                 {QStringLiteral("scan_id"), scanId},
@@ -269,47 +467,51 @@ int main() {
                 QStringLiteral("scan.finished"),
                 QJsonObject{
                     {QStringLiteral("scan_id"), scanId},
-                    {QStringLiteral("snapshot_id"), snapshotId},
+                    {QStringLiteral("snapshot_id"), snapId},
                     {QStringLiteral("summary"), snapshot.value(QStringLiteral("summary"))},
                 });
         } else if (method == QStringLiteral("snapshot.list")) {
+            const QString filter = params.value(QStringLiteral("server")).toString();
+            const qint64 serverId = static_cast<qint64>(params.value(QStringLiteral("server_id")).toDouble());
+            QString resolvedFilter = filter;
+            if (serverId > 0) {
+                auto it = servers.find(serverId);
+                if (it == servers.end()) {
+                    replyError(-32010, QStringLiteral("server profile not found"));
+                    continue;
+                }
+                resolvedFilter = it->second.alias;
+            }
+            const int limit = params.contains(QStringLiteral("limit"))
+                                  ? params.value(QStringLiteral("limit")).toInt()
+                                  : 20;
             QJsonArray list;
-            if (haveSnapshot) {
-                const QString filter = params.value(QStringLiteral("server")).toString();
-                const qint64 serverId = static_cast<qint64>(params.value(QStringLiteral("server_id")).toDouble());
-                QString resolvedFilter = filter;
-                if (serverId > 0) {
-                    auto it = servers.find(serverId);
-                    if (it == servers.end()) {
-                        replyError(-32010, QStringLiteral("server profile not found"));
-                        continue;
-                    }
-                    resolvedFilter = it->second.alias;
+            for (auto it = snapshotOrder.rbegin(); it != snapshotOrder.rend(); ++it) {
+                const QJsonObject snapshot = findSnapshot(*it);
+                if (snapshot.isEmpty()) {
+                    continue;
                 }
-                if (resolvedFilter.isEmpty() || snapshot.value(QStringLiteral("server")).toString() == resolvedFilter) {
-                    const QJsonObject summary = snapshot.value(QStringLiteral("summary")).toObject();
-                    list.append(QJsonObject{
-                        {QStringLiteral("id"), snapshotId},
-                        {QStringLiteral("server"), snapshot.value(QStringLiteral("server"))},
-                        {QStringLiteral("collected_at"), QStringLiteral("2026-12-28T11:00:00Z")},
-                        {QStringLiteral("status"), summary.value(QStringLiteral("status"))},
-                        {QStringLiteral("partial"), false},
-                        {QStringLiteral("duration_ms"), 12},
-                        {QStringLiteral("findings_count"), snapshot.value(QStringLiteral("findings")).toArray().size()},
-                    });
+                if (!resolvedFilter.isEmpty() && snapshot.value(QStringLiteral("server")).toString() != resolvedFilter) {
+                    continue;
                 }
+                if (list.size() >= limit) {
+                    break;
+                }
+                list.append(snapshotMeta(snapshot));
             }
             replyResult(QJsonObject{{QStringLiteral("snapshots"), list}});
         } else if (method == QStringLiteral("snapshot.get")) {
             const QString requested = params.value(QStringLiteral("snapshot_id")).toString();
-            if (!haveSnapshot || requested != snapshotId) {
+            const QJsonObject snapshot = findSnapshot(requested);
+            if (snapshot.isEmpty()) {
                 replyError(-32012, QStringLiteral("snapshot not found"));
                 continue;
             }
             replyResult(QJsonObject{{QStringLiteral("snapshot"), snapshot}});
         } else if (method == QStringLiteral("finding.list")) {
             const QString requested = params.value(QStringLiteral("snapshot_id")).toString();
-            if (!haveSnapshot || requested != snapshotId) {
+            const QJsonObject snapshot = findSnapshot(requested);
+            if (snapshot.isEmpty()) {
                 replyError(-32012, QStringLiteral("snapshot not found"));
                 continue;
             }
@@ -317,6 +519,28 @@ int main() {
                 {QStringLiteral("findings"), snapshot.value(QStringLiteral("findings"))},
                 {QStringLiteral("summary"), snapshot.value(QStringLiteral("summary"))},
             });
+        } else if (method == QStringLiteral("diff.get")) {
+            const QString baseId = params.value(QStringLiteral("base_snapshot_id")).toString().trimmed();
+            const QString newId = params.value(QStringLiteral("new_snapshot_id")).toString().trimmed();
+            if (baseId.isEmpty() || newId.isEmpty()) {
+                replyError(-32011, QStringLiteral("base_snapshot_id and new_snapshot_id are required"));
+                continue;
+            }
+            const QJsonObject base = findSnapshot(baseId);
+            if (base.isEmpty()) {
+                replyError(-32012, QStringLiteral("snapshot not found"));
+                continue;
+            }
+            const QJsonObject next = findSnapshot(newId);
+            if (next.isEmpty()) {
+                replyError(-32012, QStringLiteral("snapshot not found"));
+                continue;
+            }
+            if (base.value(QStringLiteral("server")).toString() != next.value(QStringLiteral("server")).toString()) {
+                replyError(-32011, QStringLiteral("snapshots belong to different servers"));
+                continue;
+            }
+            replyResult(QJsonObject{{QStringLiteral("diff"), makeDiff(base, next)}});
         } else if (method == QStringLiteral("scan.cancel")) {
             replyResult(QJsonObject{
                 {QStringLiteral("scan_id"), params.value(QStringLiteral("scan_id")).toString()},

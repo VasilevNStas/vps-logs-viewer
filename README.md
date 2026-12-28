@@ -11,8 +11,8 @@
 Ранний прототип ядра (MVP в разработке):
 
 - **Go core** (`core/`): CLI `vpslv-core scan <ssh-alias>` — собирает read-only снимок, парсит журналы, применяет детерминированные правила и выводит находки.
-- **Go core RPC** (`vpslv-core rpc`): JSON-RPC 2.0 поверх stdio (NDJSON) — `handshake`, `version`, `rules.list`, `server.list/add/remove`, `scan.start/cancel`, `snapshot.list/get`, `finding.list`, уведомления `scan.progress/finished/failed`. Профили серверов и снимки сохраняются в локальной SQLite (только алиасы, без ключей/паролей). См. [shared/protocol/README.md](shared/protocol/README.md).
-- **Qt UI** (`ui/`): C++/Qt6 Widgets окно с сохранёнными серверами, чекбоксом редакции IP/ключей, прогрессом и таблицей находок; запускает `vpslv-core rpc` через `QProcess`. Без браузера и локального HTTP. История снимков и diff в UI пока в планах.
+- **Go core RPC** (`vpslv-core rpc`): JSON-RPC 2.0 поверх stdio (NDJSON) — `handshake`, `version`, `rules.list`, `server.list/add/remove`, `scan.start/cancel`, `snapshot.list/get`, `finding.list`, `diff.get`, уведомления `scan.progress/finished/failed`. Профили серверов и снимки сохраняются в локальной SQLite (только алиасы, без ключей/паролей). Сравнение снимков доступно также в CLI: `vpslv-core diff <base-id> <new-id> [--json]`. См. [shared/protocol/README.md](shared/protocol/README.md).
+- **Qt UI** (`ui/`): C++/Qt6 Widgets окно с сохранёнными серверами, чекбоксом редакции IP/ключей, прогрессом, таблицей находок, историей снимков и вкладкой «Изменения» (сравнение с выбранным базовым снимком); запускает `vpslv-core rpc` через `QProcess`. Без браузера и локального HTTP.
 
 ## Сборка и запуск
 
@@ -28,6 +28,10 @@ go build -o ../bin/vpslv-core ./cmd/vpslv-core
 ../bin/vpslv-core scan <ssh-alias>
 ../bin/vpslv-core scan <ssh-alias> --json
 ../bin/vpslv-core scan <ssh-alias> --redact --out snapshot.json
+
+# Сравнение двух сохранённых снимков из локальной БД
+../bin/vpslv-core diff <base-snapshot-id> <new-snapshot-id>
+../bin/vpslv-core diff <base-snapshot-id> <new-snapshot-id> --json
 
 # JSON-RPC режим для UI (stdio, по строке JSON на сообщение)
 printf '%s\n' \
@@ -88,6 +92,7 @@ core/                     Go core (CLI + JSON-RPC)
   internal/scan/          оркестрация сканирования
   internal/rpc/           JSON-RPC 2.0 поверх stdio + тесты
   internal/storage/       SQLite: профили серверов и история снимков
+  internal/diff/          детерминированное сравнение двух снимков
   internal/redact/        редакция IP/ключей
 ui/                       Qt6 Widgets UI (каркас)
   rpc/                    JsonRpcClient поверх QProcess (NDJSON)

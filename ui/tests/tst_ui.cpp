@@ -12,6 +12,7 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QPushButton>
+#include <QTabWidget>
 #include <QTableWidget>
 #include <QTimer>
 #include <QtTest>
@@ -57,6 +58,7 @@ class UiTest : public QObject {
 private slots:
     void jsonRpcClientHandshakeAndScan();
     void mainWindowScanFlow();
+    void mainWindowHistoryAndDiffFlow();
     void mainWindowErrorFlow();
 };
 
@@ -154,9 +156,9 @@ void UiTest::mainWindowScanFlow() {
     MainWindow window(fakeCorePath());
     window.show();
 
-    auto *serverCombo = window.findChild<QComboBox *>();
-    auto *scanButton = window.findChild<QPushButton *>();
-    auto *table = window.findChild<QTableWidget *>();
+    auto *serverCombo = window.findChild<QComboBox *>(QStringLiteral("serverCombo"));
+    auto *scanButton = window.findChild<QPushButton *>(QStringLiteral("scanButton"));
+    auto *table = window.findChild<QTableWidget *>(QStringLiteral("findingsTable"));
     QVERIFY(serverCombo);
     QVERIFY(scanButton);
     QVERIFY(table);
@@ -177,13 +179,77 @@ void UiTest::mainWindowScanFlow() {
     QTRY_VERIFY_WITH_TIMEOUT(serverCombo->findText(QStringLiteral("demo-vds")) >= 0, 5000);
 }
 
+void UiTest::mainWindowHistoryAndDiffFlow() {
+    MainWindow window(fakeCorePath());
+    window.show();
+
+    auto *serverCombo = window.findChild<QComboBox *>(QStringLiteral("serverCombo"));
+    auto *historyCombo = window.findChild<QComboBox *>(QStringLiteral("historyCombo"));
+    auto *baselineCombo = window.findChild<QComboBox *>(QStringLiteral("baselineCombo"));
+    auto *scanButton = window.findChild<QPushButton *>(QStringLiteral("scanButton"));
+    auto *compareButton = window.findChild<QPushButton *>(QStringLiteral("compareButton"));
+    auto *findingsTable = window.findChild<QTableWidget *>(QStringLiteral("findingsTable"));
+    auto *diffTable = window.findChild<QTableWidget *>(QStringLiteral("diffTable"));
+    auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("tabs"));
+    QVERIFY(serverCombo);
+    QVERIFY(historyCombo);
+    QVERIFY(baselineCombo);
+    QVERIFY(scanButton);
+    QVERIFY(compareButton);
+    QVERIFY(findingsTable);
+    QVERIFY(diffTable);
+    QVERIFY(tabs);
+
+    QTRY_VERIFY_WITH_TIMEOUT(scanButton->isEnabled(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(serverCombo->findText(QStringLiteral("saved-vds")) >= 0, 5000);
+
+    serverCombo->setCurrentText(QStringLiteral("demo-vds"));
+    scanButton->click();
+    QTRY_VERIFY_WITH_TIMEOUT(scanButton->isEnabled(), 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(findingsTable->rowCount(), 2, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(historyCombo->count(), 1, 5000);
+    QCOMPARE(historyCombo->currentData().toString(), QStringLiteral("fake-snap-1"));
+    QCOMPARE(baselineCombo->currentData().toString(), QStringLiteral("fake-snap-1"));
+    QVERIFY(!compareButton->isEnabled());
+
+    scanButton->click();
+    QTRY_VERIFY_WITH_TIMEOUT(scanButton->isEnabled(), 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(findingsTable->rowCount(), 3, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(historyCombo->count(), 2, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(historyCombo->currentData().toString(), QStringLiteral("fake-snap-2"), 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(baselineCombo->currentData().toString(), QStringLiteral("fake-snap-1"), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(diffTable->rowCount() > 0, 5000);
+
+    QVERIFY(hasLabelContaining(window, QStringLiteral("Изменения между снимками")));
+    QVERIFY(tableContains(diffTable, QStringLiteral("Новая находка")));
+    QVERIFY(tableContains(diffTable, QStringLiteral("Database port is public")));
+    QVERIFY(tableContains(diffTable, QStringLiteral("tcp 3306")));
+    QVERIFY(tabs->tabText(1).contains(QStringLiteral("Изменения")));
+    QTRY_VERIFY_WITH_TIMEOUT(compareButton->isEnabled(), 5000);
+
+    // Selecting the older snapshot shows its findings and clears the old diff.
+    historyCombo->setCurrentIndex(1);
+    QTRY_COMPARE_WITH_TIMEOUT(findingsTable->rowCount(), 2, 5000);
+    QVERIFY(hasLabelContaining(window, QStringLiteral("ATTENTION")));
+    QTRY_COMPARE_WITH_TIMEOUT(diffTable->rowCount(), 0, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(compareButton->isEnabled(), 5000);
+
+    // The baseline automatically switches to the newer snapshot; manual diff works.
+    QCOMPARE(baselineCombo->currentData().toString(), QStringLiteral("fake-snap-2"));
+    compareButton->click();
+    QTRY_VERIFY_WITH_TIMEOUT(diffTable->rowCount() > 0, 5000);
+    QVERIFY(tableContains(diffTable, QStringLiteral("Находка исчезла")));
+    QVERIFY(hasLabelContaining(window, QStringLiteral("Изменения между снимками")));
+    QTRY_VERIFY_WITH_TIMEOUT(scanButton->isEnabled(), 5000);
+}
+
 void UiTest::mainWindowErrorFlow() {
     MainWindow window(fakeCorePath());
     window.show();
 
-    auto *serverCombo = window.findChild<QComboBox *>();
-    auto *scanButton = window.findChild<QPushButton *>();
-    auto *table = window.findChild<QTableWidget *>();
+    auto *serverCombo = window.findChild<QComboBox *>(QStringLiteral("serverCombo"));
+    auto *scanButton = window.findChild<QPushButton *>(QStringLiteral("scanButton"));
+    auto *table = window.findChild<QTableWidget *>(QStringLiteral("findingsTable"));
     QVERIFY(serverCombo);
     QVERIFY(scanButton);
     QVERIFY(table);

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"vps-logs-viewer/core/internal/diff"
 	"vps-logs-viewer/core/internal/model"
 	"vps-logs-viewer/core/internal/redact"
 	"vps-logs-viewer/core/internal/rpc"
@@ -29,6 +30,8 @@ func main() {
 		runScan(os.Args[2:])
 	case "rpc":
 		runRPC()
+	case "diff":
+		runDiff(os.Args[2:])
 	case "version":
 		fmt.Printf("vpslv-core %s (schema %s)\n", version, model.SchemaVersion)
 	case "help", "-h", "--help":
@@ -45,6 +48,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "")
 	fmt.Fprintln(os.Stderr, "Использование:")
 	fmt.Fprintln(os.Stderr, "  vpslv-core scan <ssh-alias> [--json] [--out file] [--redact] [--timeout 10s]")
+	fmt.Fprintln(os.Stderr, "  vpslv-core diff <base-snapshot-id> <new-snapshot-id> [--json]")
 	fmt.Fprintln(os.Stderr, "  vpslv-core rpc")
 	fmt.Fprintln(os.Stderr, "  vpslv-core version")
 }
@@ -71,6 +75,100 @@ func runRPC() {
 	if closeErr != nil {
 		fmt.Fprintln(os.Stderr, "ошибка закрытия базы данных:", closeErr)
 		os.Exit(1)
+	}
+}
+
+func runDiff(args []string) {
+	fs := flag.NewFlagSet("diff", flag.ExitOnError)
+	jsonOut := fs.Bool("json", false, "вывести сравнение в JSON")
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "Использование: vpslv-core diff <base-snapshot-id> <new-snapshot-id> [--json]")
+		fs.PrintDefaults()
+	}
+	_ = fs.Parse(reorderScanArgs(args))
+	if fs.NArg() != 2 {
+		fs.Usage()
+		os.Exit(2)
+	}
+
+	dbPath, err := storage.ResolvePath()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ошибка пути базы данных:", err)
+		os.Exit(1)
+	}
+	store, err := storage.Open(dbPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ошибка базы данных:", err)
+		os.Exit(1)
+	}
+	defer func() { _ = store.Close() }()
+
+	base, err := store.GetSnapshot(fs.Arg(0))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ошибка базового снимка:", err)
+		os.Exit(1)
+	}
+	next, err := store.GetSnapshot(fs.Arg(1))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ошибка нового снимка:", err)
+		os.Exit(1)
+	}
+	result, err := diff.Compare(base, next)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ошибка сравнения:", err)
+		os.Exit(1)
+	}
+
+	if *jsonOut {
+		data, err := json.MarshalIndent(result, "", "  ")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "ошибка сериализации:", err)
+			os.Exit(1)
+		}
+		fmt.Println(string(data))
+		return
+	}
+	printHumanDiff(result)
+}
+
+func printHumanDiff(r *diff.Result) {
+	fmt.Printf("Сравнение: %s -> %s (%s)\n", r.BaseSnapshotID, r.NewSnapshotID, r.Server)
+	if r.Status.Changed {
+		fmt.Printf("Статус: %s -> %s\n", r.Status.Base, r.Status.New)
+	} else {
+		fmt.Printf("Статус без изменений: %s\n", r.Status.New)
+	}
+	fmt.Printf("Находки: новых %d, исчезло %d, изменилось %d\n",
+		len(r.Findings.Added), len(r.Findings.Removed), len(r.Findings.Changed))
+	for _, f := range r.Findings.Added {
+		fmt.Printf("  [+] [%s] %s (%s)\n", f.Severity, f.Title, f.RuleID)
+	}
+	for _, f := range r.Findings.Removed {
+		fmt.Printf("  [-] [%s] %s (%s)\n", f.Severity, f.Title, f.RuleID)
+	}
+	for _, ch := range r.Findings.Changed {
+		fmt.Printf("  [~] %s (%s): %s -> %s\n", ch.New.Title, ch.RuleID, ch.Old.Severity, ch.New.Severity)
+	}
+	if len(r.Facts) > 0 {
+		fmt.Printf("Изменения фактов (%d):\n", len(r.Facts))
+		for _, f := range r.Facts {
+			switch f.Change {
+			case "added":
+				fmt.Printf("  [+] %s / %s: %s\n", f.Category, f.Name, f.New)
+			case "removed":
+				fmt.Printf("  [-] %s / %s: было %s\n", f.Category, f.Name, f.Old)
+			case "changed":
+				fmt.Printf("  [~] %s / %s: %s -> %s\n", f.Category, f.Name, f.Old, f.New)
+			default:
+				fmt.Printf("  [?] %s / %s: %s -> %s (%s)\n", f.Category, f.Name, f.Old, f.New, f.Note)
+			}
+		}
+	}
+	if len(r.Warnings) > 0 {
+		fmt.Println("Предупреждения:")
+		for _, w := range r.Warnings {
+			fmt.Printf("  ! %s\n", w)
+		}
 	}
 }
 
