@@ -41,6 +41,25 @@ printf '%s\n' \
 
 База данных по умолчанию: каталог пользовательских настроек ОС (`vps-logs-viewer/vpslv.db`), файл с правами `0600`. Путь можно переопределить переменной `VPSLV_DB` (например, `VPSLV_DB=:memory:` для одноразового запуска).
 
+### Тесты и fixtures
+
+```bash
+cd core
+go test ./...
+go test -race -shuffle=on -count=1 ./...
+go vet ./...
+
+# Golden-снимок парсеров/правил по fixtures/probes/*.txt
+go test ./internal/scan -run TestRunFixtureGolden -v
+
+# Короткий fuzz (seed-корпуса также гоняются в обычном go test)
+go test -run='^$' -fuzz='^FuzzParseAuthLog$' -fuzztime=15s ./internal/parsers
+go test -run='^$' -fuzz='^FuzzParseSSHDConfig$' -fuzztime=15s ./internal/parsers
+go test -run='^$' -fuzz='^FuzzServerNDJSON$' -fuzztime=15s ./internal/rpc
+```
+
+`fixtures/probes/*.txt` — синтетические обезличенные выводы read-only probes (только RFC 5737 IP и вымышленные имена), `fixtures/golden/snapshot.json` — эталонный снимок. Golden обновляется только вручную командой `VPSLV_UPDATE_GOLDEN=1 go test ./internal/scan -run TestRunFixtureGolden` с просмотром диффа; в CI автообновление запрещено. Подробнее — [fixtures/README.md](fixtures/README.md).
+
 ### Qt UI
 
 Нужны CMake ≥ 3.21 и Qt6 Widgets/Test (проверено на Qt 6.8):
@@ -49,7 +68,7 @@ printf '%s\n' \
 cmake -S ui -B build/ui -G Ninja -DCMAKE_PREFIX_PATH="<путь к Qt6>"
 cmake --build build/ui
 
-# UI-тесты (fake core, offscreen)
+# UI-тесты (fake core, edge-кейсы JsonRpcClient/core discovery, offscreen)
 ctest --test-dir build/ui --output-on-failure
 
 # Контракт UI ↔ реального core (handshake, version, rules.list, server.add/list/remove)
@@ -102,9 +121,9 @@ core/                     Go core (CLI + JSON-RPC)
   internal/redact/        редакция IP/ключей
 ui/                       Qt6 Widgets UI
   rpc/                    JsonRpcClient поверх QProcess (NDJSON)
-  tests/                  QTest + fake core + contract с реальным core
+  tests/                  QTest + fake core + edge JsonRpcClient + contract с реальным core
 shared/protocol/          описание протокола UI↔core
-fixtures/                 обезличенные примеры (план)
+fixtures/                 синтетические обезличенные примеры probes + golden снимка
 ```
 
 ## Работа с Git
@@ -114,7 +133,7 @@ fixtures/                 обезличенные примеры (план)
 - прямой push в `main` запрещён — изменения только через Pull Request;
 - force push и удаление ветки запрещены;
 - требуется линейная история (используется squash merge) и разрешение обсуждений;
-- обязательны проверки CI `ci-gate` (агрегирует core и UI на Linux/Windows, staticcheck и actionlint; macOS-job с core и UI запускается на main/nightly/manual и не блокирует PR из-за дефицита GitHub-hosted macOS раннеров) и `security-gate` (govulncheck и dependency-review на PR);
+- обязательны проверки CI `ci-gate` (агрегирует core и UI на Linux/Windows, staticcheck и actionlint; macOS-job с core и UI запускается на main/nightly/manual и не блокирует PR из-за дефицита GitHub-hosted macOS раннеров) и `security-gate` (govulncheck и dependency-review на PR); ночной запуск дополнительно гоняет короткий fuzz по парсерам и RPC (не блокирует PR);
 - после merge ветка PR удаляется автоматически.
 
 Порядок работы:

@@ -238,10 +238,13 @@ jobs:
           path: |
             ${{ matrix.bin_dir }}/vpslv-ui${{ matrix.exe }}
             ${{ matrix.bin_dir }}/vpslv-fake-core${{ matrix.exe }}
+            ${{ matrix.bin_dir }}/vpslv-fake-rpc-edge${{ matrix.exe }}
             ${{ matrix.bin_dir }}/tst_ui${{ matrix.exe }}
             ${{ matrix.bin_dir }}/tst_real_core${{ matrix.exe }}
+            ${{ matrix.bin_dir }}/tst_rpc${{ matrix.exe }}
             build/core/vpslv-core${{ matrix.exe }}
             build/ui/tst_real_core.txt
+            build/ui/tst_rpc.txt
             ctest-ui-${{ matrix.id }}.log
           retention-days: 7
           if-no-files-found: warn
@@ -372,13 +375,42 @@ jobs:
           path: |
             build/ui/vpslv-ui
             build/ui/vpslv-fake-core
+            build/ui/vpslv-fake-rpc-edge
             build/ui/tst_ui
             build/ui/tst_real_core
+            build/ui/tst_rpc
             build/core/vpslv-core
             build/ui/tst_real_core.txt
+            build/ui/tst_rpc.txt
             ctest-ui-macos.log
           retention-days: 7
           if-no-files-found: warn
+
+  fuzz:
+    name: fuzz (nightly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (supports SHA-256 repos)
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.x'
+          cache: true
+          cache-dependency-path: core/go.sum
+
+      - name: Fuzz parsers and RPC
+        working-directory: core
+        shell: bash
+        run: |
+          go test -run='^$' -fuzz='^FuzzParseAuthLog$' -fuzztime=15s ./internal/parsers
+          go test -run='^$' -fuzz='^FuzzParseSSHDConfig$' -fuzztime=15s ./internal/parsers
+          go test -run='^$' -fuzz='^FuzzServerNDJSON$' -fuzztime=15s ./internal/rpc
 
   staticcheck:
     name: staticcheck
