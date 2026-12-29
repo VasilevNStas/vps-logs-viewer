@@ -38,9 +38,16 @@ var definitions = []definition{
 const defaultProbeTimeout = 30 * time.Second
 
 func Run(ctx context.Context, t transport.Transport, target string, onProgress func(probe string, done, total int)) map[string]Result {
+	return runProbes(ctx, t, target, defaultProbeTimeout, onProgress)
+}
+
+func runProbes(ctx context.Context, t transport.Transport, target string, probeTimeout time.Duration, onProgress func(probe string, done, total int)) map[string]Result {
 	out := make(map[string]Result, len(definitions))
 	for i, def := range definitions {
-		probeCtx, cancel := context.WithTimeout(ctx, defaultProbeTimeout)
+		if ctx.Err() != nil {
+			break
+		}
+		probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 		res, err := t.Run(probeCtx, target, def.command)
 		cancel()
 		out[def.name] = Result{
