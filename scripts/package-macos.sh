@@ -28,6 +28,7 @@ cmake_args=(
     -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"
     -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0
     -DVPSLV_MACOS_BUNDLE=ON
+    -DVPSLV_UI_VERSION="$VERSION"
 )
 if [ -n "${VPSLV_OSX_SYSROOT:-}" ]; then
     cmake_args+=("-DCMAKE_OSX_SYSROOT=$VPSLV_OSX_SYSROOT")
@@ -74,6 +75,14 @@ test -x "$app/Contents/MacOS/vpslv-ui"
 test -f "$app/Contents/Resources/LICENSE"
 test -f "$app/Contents/Resources/THIRD_PARTY_NOTICES.md"
 test -f "$app/Contents/Resources/LICENSES/LGPL-3.0-only.txt"
+plist="$app/Contents/Info.plist"
+for key in CFBundleShortVersionString CFBundleVersion; do
+    actual="$(/usr/libexec/PlistBuddy -c "Print :${key}" "$plist")"
+    if [ "$actual" != "$VERSION" ]; then
+        echo "Info.plist ${key} mismatch: got [$actual], want [$VERSION]"
+        exit 1
+    fi
+done
 
 cp "$core_dir/vpslv-core" "$app/Contents/MacOS/vpslv-core"
 chmod +x "$app/Contents/MacOS/vpslv-core"

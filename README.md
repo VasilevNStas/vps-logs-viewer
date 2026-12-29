@@ -6,6 +6,16 @@
 
 > Документация и история решений ведутся локально в `.opencode/` (в git не коммитится).
 
+## Установка
+
+Готовые сборки публикуются в [GitHub Releases](https://github.com/VasilevNStas/vps-logs-viewer/releases). Пользователю **не нужны Qt, Visual Studio или компилятор** — Qt, плагины и `vpslv-core` уже входят в пакет.
+
+- **macOS 13 Ventura+ (universal x86_64 + arm64):** скачайте `vpslv-ui_<version>_macos-universal.zip`, распакуйте и откройте `vpslv-ui.app`. Сейчас пакет unsigned/ad-hoc: при предупреждении Gatekeeper выберите «Open Anyway» (или «Открыть всё равно»).
+- **Windows 10 1809+ x64:** скачайте `vpslv-ui_<version>_windows-x64.zip`, полностью распакуйте и запустите `vpslv-ui.exe`. Нужен компонент Windows «Клиент OpenSSH» («Параметры → Приложения → Дополнительные компоненты»). При предупреждении SmartScreen нажмите «Подробнее → Выполнить в любом случае».
+- **Linux Ubuntu 22.04+ (x86_64, glibc 2.35+):** скачайте `vpslv-ui_<version>_linux-x86_64.AppImage`, выполните `chmod +x` и запустите. Если AppImage не стартует из-за отсутствия FUSE, запустите `./vpslv-ui_<version>_linux-x86_64.AppImage --appimage-extract-and-run` или возьмите запасной `vpslv-ui_<version>_linux-x86_64.tar.gz` (распаковать и запустить `./AppRun`).
+
+Перед первым сканом проверьте доступ в терминале: `ssh <ssh-алиас> true`. В окне приложения укажите этот алиас из `~/.ssh/config` (или `user@host[:port]`) и нажмите «Проверить». Приложение не устанавливает ничего на сервер и не изменяет его; ключи и пароли хранятся только в вашем SSH-клиенте/ssh-agent. Для проверки целостности скачанных файлов используйте `SHA256SUMS` и `gh attestation verify` из раздела [«Релизы (CD)»](#релизы-cd). Поддерживаемые версии ОС: macOS 13+, Windows 10 1809+ x64, Ubuntu 22.04+ (x86_64).
+
 ## Статус
 
 Ранний прототип ядра (MVP в разработке):
@@ -87,9 +97,11 @@ VPSLV_DB=:memory: VPSLV_CORE="$PWD/bin/vpslv-core" ./build/ui/vpslv-ui
 
 Если на macOS Xcode SDK новее Qt и линковка падает с `framework 'AGL' not found`, укажите совместимый SDK: `cmake -S ui -B build/ui -G Ninja -DCMAKE_PREFIX_PATH="<Qt6>" -DCMAKE_OSX_SYSROOT=/path/to/MacOSX15.sdk`.
 
-Требования: Go (latest stable), OpenSSH и открытый SSH-доступ по алиасу; для UI — Qt6. Никаких изменений на сервере не выполняется.
+Требования для локальной сборки: Go 1.27+, OpenSSH и открытый SSH-доступ по алиасу; для UI — CMake ≥ 3.21 и Qt6 Widgets/Test. Для установки готового пакета нужны только ОС из раздела «Установка» и клиент OpenSSH. Никаких изменений на сервере не выполняется.
 
 ### Релизы (CD)
+
+Пользовательская установка и требования к ОС описаны в разделе [«Установка»](#установка). Ниже — технические детали релизного процесса.
 
 Релизы публикуются workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) по тегу `v<semver>` (например, `v0.1.0-alpha.1` — prerelease) или запускаются вручную в dry-run режиме без публикации:
 
@@ -125,7 +137,7 @@ VERSION=0.1.0-test QT_ROOT=/path/to/Qt/6.8.3/msvc2022_64 bash scripts/package-wi
 VERSION=0.1.0-test QT_ROOT=/path/to/Qt/6.8.3/gcc_64 bash scripts/package-linux.sh
 ```
 
-Теги создаются только с зелёного `main`; локальная сборка без ldflags по-прежнему показывает `0.1.0-dev`.
+Теги создаются только с зелёного `main`; локальная сборка без `VERSION`/ldflags показывает `0.1.0-dev` (в том числе версия UI по умолчанию). В релизных пакетах версия core и UI берётся из тега: для UI она записывается в `Info.plist` macOS и в handshake `client_version`.
 
 ## Что проверяется в первой версии
 

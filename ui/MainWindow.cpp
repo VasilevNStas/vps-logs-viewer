@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "MainWindow.h"
+#include "Version.h"
 
 #include "rpc/JsonRpcClient.h"
 
@@ -256,7 +257,7 @@ void MainWindow::sendHandshake() {
     const QJsonObject params{
         {QStringLiteral("protocol"), QStringLiteral("0.1")},
         {QStringLiteral("client"), QStringLiteral("vpslv-ui")},
-        {QStringLiteral("client_version"), QStringLiteral("0.1.0")},
+        {QStringLiteral("client_version"), uiVersion()},
     };
 
     m_client->request(
