@@ -17,6 +17,8 @@ function(vpslv_set_warnings target)
 endfunction()
 
 add_library(vpslv-ui-lib STATIC
+    CoreLocator.cpp
+    CoreLocator.h
     MainWindow.cpp
     MainWindow.h
     rpc/JsonRpcClient.cpp
@@ -51,6 +53,20 @@ if(BUILD_TESTING)
 
     add_test(NAME tst_real_core COMMAND tst_real_core -o tst_real_core.txt,txt -o -,txt)
     set_tests_properties(tst_real_core PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+    )
+
+    add_executable(vpslv-fake-rpc-edge tests/fake_rpc_edge.cpp)
+    target_link_libraries(vpslv-fake-rpc-edge PRIVATE Qt6::Core)
+    vpslv_set_warnings(vpslv-fake-rpc-edge)
+
+    add_executable(tst_rpc tests/tst_rpc.cpp)
+    target_link_libraries(tst_rpc PRIVATE vpslv-ui-lib Qt6::Test)
+    vpslv_set_warnings(tst_rpc)
+
+    add_test(NAME tst_rpc COMMAND tst_rpc -o tst_rpc.txt,txt -o -,txt)
+    set_tests_properties(tst_rpc PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
     )
