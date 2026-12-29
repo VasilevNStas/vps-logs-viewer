@@ -59,6 +59,23 @@ fi
 "$windeployqt" --release --no-translations --compiler-runtime \
     --dir "$(cygpath -w "$stage")" "$(cygpath -w "$stage/vpslv-ui.exe")"
 
+redist_root="$(cygpath -u "$VCINSTALLDIR")/Redist/MSVC"
+crt_dirs=()
+while IFS= read -r dir; do
+    crt_dirs+=("$dir")
+done < <(find "$redist_root" -maxdepth 3 -type d -path '*/x64/Microsoft.VC*.CRT' | sort -V)
+if [ "${#crt_dirs[@]}" -eq 0 ]; then
+    echo "MSVC CRT redist directory not found under $redist_root"
+    exit 1
+fi
+crt_dir="${crt_dirs[${#crt_dirs[@]}-1]}"
+for dll in "$crt_dir"/*.dll; do
+    if [ -f "$dll" ]; then
+        cp "$dll" "$stage/"
+    fi
+done
+rm -f "$stage/vc_redist.x64.exe"
+
 if [ -f "$QT_ROOT/plugins/platforms/qoffscreen.dll" ] \
     && [ ! -f "$stage/platforms/qoffscreen.dll" ]; then
     cp "$QT_ROOT/plugins/platforms/qoffscreen.dll" "$stage/platforms/qoffscreen.dll"
