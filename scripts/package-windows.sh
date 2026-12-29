@@ -38,6 +38,24 @@ if [ ! -f "$windeployqt" ]; then
     exit 1
 fi
 
+if [ -z "${VCINSTALLDIR:-}" ]; then
+    vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+    if [ -f "$vswhere" ]; then
+        vs_path="$("$vswhere" -latest -products '*' \
+            -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 \
+            -property installationPath | tr -d '\r')"
+        if [ -n "$vs_path" ]; then
+            vs_path="${vs_path//\\//}"
+            VCINSTALLDIR="$vs_path/VC"
+            export VCINSTALLDIR
+        fi
+    fi
+fi
+if [ -z "${VCINSTALLDIR:-}" ]; then
+    echo "VCINSTALLDIR is not set and Visual Studio was not found via vswhere"
+    exit 1
+fi
+
 "$windeployqt" --release --no-translations --compiler-runtime \
     --dir "$(cygpath -w "$stage")" "$(cygpath -w "$stage/vpslv-ui.exe")"
 
