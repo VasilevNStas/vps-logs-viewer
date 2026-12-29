@@ -47,6 +47,9 @@ func Run(ctx context.Context, t transport.Transport, opts Options) (*model.Snaps
 	started := now.UTC()
 
 	results := probes.Run(ctx, t, opts.Target, opts.Progress)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	sys, ok := results["system"]
 	if !ok {

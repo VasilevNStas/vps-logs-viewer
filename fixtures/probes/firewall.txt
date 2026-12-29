@@ -1,0 +1,12 @@
+UNIT ufw active
+UNIT firewalld inactive
+UNIT nftables inactive
+BIN ufw 1
+BIN firewall-cmd 0
+BIN nft 0
+BIN iptables 1
+UFW_STATUS
+Status: active
+To                         Action      From
+--                         ------      ----
+22/tcp                     ALLOW       Anywhere
