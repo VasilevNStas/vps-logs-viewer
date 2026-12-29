@@ -1,0 +1,275 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Версия для dry-run без публикации (например 0.1.0-alpha.1)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: verify
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (supports SHA-256 repos)
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.x'
+          cache: true
+          cache-dependency-path: core/go.sum
+
+      - name: Resolve release metadata
+        id: meta
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          VERSION_INPUT: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$REF" != "refs/heads/main" ]; then
+              echo "workflow_dispatch dry-run must run from main (got $REF)"
+              exit 1
+            fi
+            version="$VERSION_INPUT"
+            if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "invalid version input: $version"
+              exit 1
+            fi
+            tag=""
+          else
+            tag="$REF_NAME"
+            if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "invalid release tag: $tag"
+              exit 1
+            fi
+            version="${tag#v}"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Verify release commit is on main
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if ! git rev-parse --verify refs/remotes/origin/main >/dev/null 2>&1; then
+            git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          fi
+          head_commit="$(git rev-parse HEAD)"
+          if [ "$EVENT_NAME" = "push" ]; then
+            tag_commit="$(git rev-parse --verify "refs/tags/${TAG}^{commit}")"
+            if [ "$tag_commit" != "$head_commit" ]; then
+              echo "tag $TAG points to $tag_commit, checked out $head_commit"
+              exit 1
+            fi
+          fi
+          if ! git merge-base --is-ancestor "$head_commit" refs/remotes/origin/main; then
+            echo "release commit $head_commit is not on main"
+            exit 1
+          fi
+          echo "verified release commit $head_commit is on main"
+
+      - name: Run Go tests
+        working-directory: core
+        shell: bash
+        run: go test -shuffle=on -count=1 ./...
+
+  build-core:
+    name: core (${{ matrix.id }})
+    needs: verify
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: linux
+            runner: ubuntu-22.04
+            targets: 'linux/amd64 linux/arm64'
+          - id: darwin
+            runner: macos-15-intel
+            targets: 'darwin/amd64 darwin/arm64'
+          - id: windows
+            runner: windows-2022
+            targets: 'windows/amd64'
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (supports SHA-256 repos)
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.x'
+          cache: true
+          cache-dependency-path: core/go.sum
+
+      - name: Build, package and smoke test core
+        shell: bash
+        env:
+          TARGETS: ${{ matrix.targets }}
+        run: |
+          set -euo pipefail
+          repo="$PWD"
+          rm -rf dist
+          mkdir -p dist
+          read -r -a targets <<< "$TARGETS"
+          for target in "${targets[@]}"; do
+            goos="${target%/*}"
+            goarch="${target#*/}"
+            ext=""
+            if [ "$goos" = "windows" ]; then
+              ext=".exe"
+            fi
+            stage="dist/stage_${goos}_${goarch}"
+            mkdir -p "$stage"
+            bin="$repo/$stage/vpslv-core$ext"
+            (
+              cd core
+              GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 go build \
+                -trimpath \
+                -ldflags="-s -w -X main.version=${VERSION}" \
+                -o "$bin" ./cmd/vpslv-core
+            )
+            cp LICENSE "$stage/LICENSE"
+            case "$target" in
+              linux/amd64|darwin/amd64|windows/amd64)
+                out="$("$bin" version)"
+                want="vpslv-core ${VERSION} (schema 0.1)"
+                if [ "$out" != "$want" ]; then
+                  echo "smoke failed for $target: got [$out], want [$want]"
+                  exit 1
+                fi
+                echo "smoke $target: $out"
+                ;;
+              *)
+                meta="$(go version -m "$bin")"
+                for want in "GOOS=$goos" "GOARCH=$goarch" "CGO_ENABLED=0" "-trimpath=true"; do
+                  if ! grep -Fq -- "$want" <<< "$meta"; then
+                    echo "metadata missing $want for $target"
+                    printf '%s\n' "$meta"
+                    exit 1
+                  fi
+                done
+                echo "cross-compiled $target verified via go version -m"
+                ;;
+            esac
+            if [ "$goos" = "windows" ]; then
+              archive="dist/vpslv-core_${VERSION}_${goos}_${goarch}.zip"
+              pwsh -NoProfile -Command "Compress-Archive -Path '${stage}/*' -DestinationPath '${archive}' -Force"
+            else
+              archive="dist/vpslv-core_${VERSION}_${goos}_${goarch}.tar.gz"
+              tar -czf "$archive" -C "$stage" vpslv-core LICENSE
+              tar -tzf "$archive"
+            fi
+          done
+          ls -l dist
+
+      - name: Attest core archives
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/vpslv-core_*
+
+      - name: Upload core archives
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: core-${{ matrix.id }}
+          path: dist/vpslv-core_*
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    name: publish
+    if: github.event_name == 'push'
+    needs: [verify, build-core]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.verify.outputs.tag }}
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - name: Download core archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: core-*
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          expected=(
+            "vpslv-core_${VERSION}_linux_amd64.tar.gz"
+            "vpslv-core_${VERSION}_linux_arm64.tar.gz"
+            "vpslv-core_${VERSION}_darwin_amd64.tar.gz"
+            "vpslv-core_${VERSION}_darwin_arm64.tar.gz"
+            "vpslv-core_${VERSION}_windows_amd64.zip"
+          )
+          for file in "${expected[@]}"; do
+            if [ ! -f "$file" ]; then
+              echo "missing release artifact: $file"
+              exit 1
+            fi
+          done
+          sha256sum "${expected[@]}" > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Publish GitHub Release
+        shell: bash
+        run: |
+          set -euo pipefail
+          prerelease=()
+          if [[ "$TAG" == *-* ]]; then
+            prerelease+=(--prerelease)
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --verify-tag \
+              --title "$TAG" \
+              --generate-notes \
+              "${prerelease[@]}"
+          fi
