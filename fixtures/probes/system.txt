@@ -1,0 +1,10 @@
+OS_RELEASE
+PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
+NAME="Debian GNU/Linux"
+VERSION_ID="13"
+ID=debian
+VERSION_CODENAME=trixie
+UNAME
+Linux 6.1.0-demo x86_64
+UPTIME
+up 5 days, 4 hours

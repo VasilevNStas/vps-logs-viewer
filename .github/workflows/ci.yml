@@ -89,14 +89,177 @@ jobs:
         working-directory: core
         run: go build ./...
 
+  ui:
+    name: ui (${{ matrix.id }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: linux
+            runner: ubuntu-22.04
+            qt_host: linux
+            qt_arch: linux_gcc_64
+            qt_archives: qtbase icu
+            exe: ""
+            bin_dir: build/ui
+          - id: windows
+            runner: windows-2022
+            qt_host: windows
+            qt_arch: win64_msvc2022_64
+            qt_archives: qtbase
+            exe: ".exe"
+            bin_dir: build/ui/Release
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (supports SHA-256 repos)
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.x'
+          cache: true
+          cache-dependency-path: core/go.sum
+
+      - name: Install Linux Qt dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1 libegl1 libxkbcommon0 libxkbcommon-x11-0 \
+            libxcb-cursor0 libfontconfig1 libdbus-1-3 libgl1-mesa-dev ninja-build
+
+      - name: Restore Qt cache
+        id: qt-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.qt
+          key: qt-6.8.3-qtbase-${{ runner.os }}-${{ matrix.qt_arch }}-v2
+
+      - name: Set up Python for Qt installer
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+
+      - name: Install Qt 6.8.3
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          python -m pip install --disable-pip-version-check aqtinstall==3.3.0 py7zr==1.1.0
+          qt_out="$PWD/.qt"
+          if command -v cygpath >/dev/null 2>&1; then
+            qt_out="$(cygpath -w "$qt_out")"
+          fi
+          python -m aqt install-qt "${{ matrix.qt_host }}" desktop 6.8.3 "${{ matrix.qt_arch }}" \
+            --archives ${{ matrix.qt_archives }} -O "$qt_out"
+
+      - name: Build core for UI contract test
+        shell: bash
+        run: |
+          mkdir -p build/core
+          (cd core && go build -o "../build/core/vpslv-core${{ matrix.exe }}" ./cmd/vpslv-core)
+          core="$PWD/build/core/vpslv-core${{ matrix.exe }}"
+          if command -v cygpath >/dev/null 2>&1; then
+            core="$(cygpath -w "$core")"
+          fi
+          echo "VPSLV_CORE=$core" >> "$GITHUB_ENV"
+
+      - name: Configure UI
+        shell: bash
+        run: |
+          qt_config="$(find "$PWD/.qt" -type f -path '*/lib/cmake/Qt6/Qt6Config.cmake' -print -quit)"
+          if [ -z "$qt_config" ]; then
+            echo "Qt6Config.cmake not found under $PWD/.qt"
+            exit 1
+          fi
+          qt_root="${qt_config%/lib/cmake/Qt6/Qt6Config.cmake}"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cygpath -w "$qt_root/bin" >> "$GITHUB_PATH"
+            qt_root="$(cygpath -m "$qt_root")"
+          fi
+          echo "QT_PLUGIN_PATH=$qt_root/plugins" >> "$GITHUB_ENV"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cmake -S ui -B build/ui -G "Visual Studio 17 2022" -A x64 -DCMAKE_PREFIX_PATH="$qt_root"
+          else
+            cmake -S ui -B build/ui -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$qt_root"
+          fi
+
+      - name: Build UI
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cmake --build build/ui --config Release --parallel
+          else
+            cmake --build build/ui --parallel
+          fi
+
+      - name: Test UI and real-core contract
+        shell: bash
+        run: |
+          set -o pipefail
+          log="ctest-ui-${{ matrix.id }}.log"
+          result="build/ui/tst_real_core.txt"
+          rm -f "$result"
+          args=(--test-dir build/ui --output-on-failure --timeout 120 -V)
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            args+=(-C Release)
+          fi
+          set +e
+          ctest "${args[@]}" | tee "$log"
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ -f "$result" ]; then
+            cat "$result"
+          fi
+          if [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+          if [ ! -f "$result" ]; then
+            echo "::error title=Missing real-core result::tst_real_core did not write QTest results"
+            exit 1
+          fi
+          if grep -Eq '^SKIP +: ' "$result"; then
+            echo "::error title=Real-core contract test skipped::tst_real_core reported QSKIP"
+            exit 1
+          fi
+          grep -Eq '^PASS +: RealCoreTest::contract\(\)' "$result"
+
+      - name: Upload UI artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-build-${{ matrix.id }}
+          path: |
+            ${{ matrix.bin_dir }}/vpslv-ui${{ matrix.exe }}
+            ${{ matrix.bin_dir }}/vpslv-fake-core${{ matrix.exe }}
+            ${{ matrix.bin_dir }}/vpslv-fake-rpc-edge${{ matrix.exe }}
+            ${{ matrix.bin_dir }}/tst_ui${{ matrix.exe }}
+            ${{ matrix.bin_dir }}/tst_real_core${{ matrix.exe }}
+            ${{ matrix.bin_dir }}/tst_rpc${{ matrix.exe }}
+            build/core/vpslv-core${{ matrix.exe }}
+            build/ui/tst_real_core.txt
+            build/ui/tst_rpc.txt
+            ctest-ui-${{ matrix.id }}.log
+          retention-days: 7
+          if-no-files-found: warn
+
   # GitHub-hosted macOS capacity is constrained (Dec 2026): jobs often queue
-  # ~10-15 min and are cancelled before getting a runner. Keep macOS coverage
-  # on main/nightly/manual runs, not as a PR merge blocker until capacity recovers.
+  # ~10-15 min and are cancelled before getting a runner. Keep core + UI
+  # coverage on main/nightly/manual runs, not as a PR merge blocker until
+  # capacity recovers.
   macos:
-    name: core (macos)
+    name: macos (core + ui)
     if: github.event_name != 'pull_request'
     runs-on: macos-15-intel
-    timeout-minutes: 15
+    timeout-minutes: 30
+    env:
+      QT_QPA_PLATFORM: offscreen
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (supports SHA-256 repos)
@@ -133,6 +296,121 @@ jobs:
       - name: go build
         working-directory: core
         run: go build ./...
+
+      - name: Build core for UI contract test
+        shell: bash
+        run: |
+          mkdir -p build/core
+          (cd core && go build -o ../build/core/vpslv-core ./cmd/vpslv-core)
+          echo "VPSLV_CORE=$PWD/build/core/vpslv-core" >> "$GITHUB_ENV"
+
+      - name: Restore Qt cache
+        id: qt-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.qt
+          key: qt-6.8.3-qtbase-${{ runner.os }}-clang_64-v2
+
+      - name: Set up Python for Qt installer
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+
+      - name: Install Qt 6.8.3
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          python -m pip install --disable-pip-version-check aqtinstall==3.3.0 py7zr==1.1.0
+          python -m aqt install-qt mac desktop 6.8.3 clang_64 --archives qtbase -O "$PWD/.qt"
+
+      - name: Configure UI
+        shell: bash
+        run: |
+          qt_config="$(find "$PWD/.qt" -type f -path '*/lib/cmake/Qt6/Qt6Config.cmake' -print -quit)"
+          if [ -z "$qt_config" ]; then
+            echo "Qt6Config.cmake not found under $PWD/.qt"
+            exit 1
+          fi
+          qt_root="${qt_config%/lib/cmake/Qt6/Qt6Config.cmake}"
+          echo "QT_PLUGIN_PATH=$qt_root/plugins" >> "$GITHUB_ENV"
+          cmake -S ui -B build/ui -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$qt_root"
+
+      - name: Build UI
+        shell: bash
+        run: cmake --build build/ui --parallel
+
+      - name: Test UI and real-core contract
+        shell: bash
+        run: |
+          set -o pipefail
+          log="ctest-ui-macos.log"
+          result="build/ui/tst_real_core.txt"
+          rm -f "$result"
+          set +e
+          ctest --test-dir build/ui --output-on-failure --timeout 120 -V | tee "$log"
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ -f "$result" ]; then
+            cat "$result"
+          fi
+          if [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+          if [ ! -f "$result" ]; then
+            echo "::error title=Missing real-core result::tst_real_core did not write QTest results"
+            exit 1
+          fi
+          if grep -Eq '^SKIP +: ' "$result"; then
+            echo "::error title=Real-core contract test skipped::tst_real_core reported QSKIP"
+            exit 1
+          fi
+          grep -Eq '^PASS +: RealCoreTest::contract\(\)' "$result"
+
+      - name: Upload UI artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-build-macos
+          path: |
+            build/ui/vpslv-ui
+            build/ui/vpslv-fake-core
+            build/ui/vpslv-fake-rpc-edge
+            build/ui/tst_ui
+            build/ui/tst_real_core
+            build/ui/tst_rpc
+            build/core/vpslv-core
+            build/ui/tst_real_core.txt
+            build/ui/tst_rpc.txt
+            ctest-ui-macos.log
+          retention-days: 7
+          if-no-files-found: warn
+
+  fuzz:
+    name: fuzz (nightly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (supports SHA-256 repos)
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.x'
+          cache: true
+          cache-dependency-path: core/go.sum
+
+      - name: Fuzz parsers and RPC
+        working-directory: core
+        shell: bash
+        run: |
+          go test -run='^$' -fuzz='^FuzzParseAuthLog$' -fuzztime=15s ./internal/parsers
+          go test -run='^$' -fuzz='^FuzzParseSSHDConfig$' -fuzztime=15s ./internal/parsers
+          go test -run='^$' -fuzz='^FuzzServerNDJSON$' -fuzztime=15s ./internal/rpc
 
   staticcheck:
     name: staticcheck
@@ -183,7 +461,7 @@ jobs:
   gate:
     name: ci-gate
     if: always()
-    needs: [core, staticcheck, actionlint]
+    needs: [core, ui, staticcheck, actionlint]
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:

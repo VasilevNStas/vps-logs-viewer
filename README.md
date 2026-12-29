@@ -41,6 +41,25 @@ printf '%s\n' \
 
 База данных по умолчанию: каталог пользовательских настроек ОС (`vps-logs-viewer/vpslv.db`), файл с правами `0600`. Путь можно переопределить переменной `VPSLV_DB` (например, `VPSLV_DB=:memory:` для одноразового запуска).
 
+### Тесты и fixtures
+
+```bash
+cd core
+go test ./...
+go test -race -shuffle=on -count=1 ./...
+go vet ./...
+
+# Golden-снимок парсеров/правил по fixtures/probes/*.txt
+go test ./internal/scan -run TestRunFixtureGolden -v
+
+# Короткий fuzz (seed-корпуса также гоняются в обычном go test)
+go test -run='^$' -fuzz='^FuzzParseAuthLog$' -fuzztime=15s ./internal/parsers
+go test -run='^$' -fuzz='^FuzzParseSSHDConfig$' -fuzztime=15s ./internal/parsers
+go test -run='^$' -fuzz='^FuzzServerNDJSON$' -fuzztime=15s ./internal/rpc
+```
+
+`fixtures/probes/*.txt` — синтетические обезличенные выводы read-only probes (только RFC 5737 IP и вымышленные имена), `fixtures/golden/snapshot.json` — эталонный снимок. Golden обновляется только вручную командой `VPSLV_UPDATE_GOLDEN=1 go test ./internal/scan -run TestRunFixtureGolden` с просмотром диффа; в CI автообновление запрещено. Подробнее — [fixtures/README.md](fixtures/README.md).
+
 ### Qt UI
 
 Нужны CMake ≥ 3.21 и Qt6 Widgets/Test (проверено на Qt 6.8):
@@ -49,8 +68,14 @@ printf '%s\n' \
 cmake -S ui -B build/ui -G Ninja -DCMAKE_PREFIX_PATH="<путь к Qt6>"
 cmake --build build/ui
 
-# UI-тесты (fake core, offscreen)
+# UI-тесты (fake core, edge-кейсы JsonRpcClient/core discovery, offscreen)
 ctest --test-dir build/ui --output-on-failure
+
+# Контракт UI ↔ реального core (handshake, version, rules.list, server.add/list/remove)
+cd core && go build -o ../bin/vpslv-core ./cmd/vpslv-core && cd ..
+VPSLV_CORE="$PWD/bin/vpslv-core" QT_QPA_PLATFORM=offscreen \
+  ctest --test-dir build/ui --output-on-failure -R tst_real_core
+# Без VPSLV_CORE contract-тест локально пропускается (QSKIP); в CI он обязателен.
 
 # Запуск окна; ядро ищется в VPSLV_CORE, рядом с бинарником, в ../../bin/ и PATH
 ./build/ui/vpslv-ui
@@ -63,6 +88,44 @@ VPSLV_DB=:memory: VPSLV_CORE="$PWD/bin/vpslv-core" ./build/ui/vpslv-ui
 Если на macOS Xcode SDK новее Qt и линковка падает с `framework 'AGL' not found`, укажите совместимый SDK: `cmake -S ui -B build/ui -G Ninja -DCMAKE_PREFIX_PATH="<Qt6>" -DCMAKE_OSX_SYSROOT=/path/to/MacOSX15.sdk`.
 
 Требования: Go (latest stable), OpenSSH и открытый SSH-доступ по алиасу; для UI — Qt6. Никаких изменений на сервере не выполняется.
+
+### Релизы (CD)
+
+Релизы публикуются workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) по тегу `v<semver>` (например, `v0.1.0-alpha.1` — prerelease) или запускаются вручную в dry-run режиме без публикации:
+
+```bash
+gh workflow run release.yml -f version=0.1.0-alpha.1
+```
+
+Workflow проверяет, что коммит находится в `main`, прогоняет `go test`, собирает `vpslv-core` под Linux/macOS (`amd64`/`arm64`) и Windows (`amd64`) с `CGO_ENABLED=0`, `-trimpath` и версией через `-ldflags "-s -w -X main.version=<version>"`, собирает UI-пакеты с bundled Qt для macOS/Windows/Linux, smoke-проверяет запуск и содержимое, создаёт `SHA256SUMS` и provenance attestations (`actions/attest`). Publish-job с `contents: write` идемпотентно создаёт/обновляет GitHub Release (`--generate-notes`).
+
+Артефакты core: `vpslv-core_<version>_linux_{amd64,arm64}.tar.gz`, `vpslv-core_<version>_darwin_{amd64,arm64}.tar.gz`, `vpslv-core_<version>_windows_amd64.zip`.
+
+Артефакты UI (пользователю не нужны Qt и Visual Studio):
+
+- **macOS 13+ (universal x86_64+arm64):** `vpslv-ui_<version>_macos-universal.zip` — распаковать и открыть `vpslv-ui.app` (внутри Qt frameworks и `vpslv-core`).
+- **Windows 10 1809+ x64:** `vpslv-ui_<version>_windows-x64.zip` — portable-каталог с `vpslv-ui.exe`, `vpslv-core.exe`, Qt DLL/плагинами и MSVC runtime DLL. Нужен компонент Windows «Клиент OpenSSH» (необязательный компонент Windows 10+).
+- **Linux Ubuntu 22.04+ (glibc 2.35+):** `vpslv-ui_<version>_linux-x86_64.AppImage` (`chmod +x` и запуск) и запасной `vpslv-ui_<version>_linux-x86_64.tar.gz` (распаковать и запустить `./AppRun`; тоже с bundled Qt). Если AppImage не запускается без FUSE, используйте tar.gz или `--appimage-extract-and-run`.
+
+В каждом UI-пакете лежат `LICENSE`, `THIRD_PARTY_NOTICES.md` и `LICENSES/LGPL-3.0-only.txt` (Qt 6.8.3, LGPLv3, динамическая линковка). Пакеты macOS/Windows подписываются только при настроенных секретах подписи (`MACOS_CERTIFICATE`, `MACOS_CERTIFICATE_PWD`, `MACOS_KEYCHAIN_PWD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`); без них пакеты unsigned — Gatekeeper покажет предупреждение («Open Anyway»), SmartScreen — «Подробнее → Выполнить в любом случае».
+
+Проверка после скачивания:
+
+```bash
+gh release download <tag>
+sha256sum -c SHA256SUMS           # macOS: shasum -a 256 -c SHA256SUMS
+gh attestation verify <artifact> --repo VasilevNStas/vps-logs-viewer
+```
+
+Локальная проверка упаковки (нужны Go 1.27+, Qt 6.8.3 и инструменты платформы):
+
+```bash
+VERSION=0.1.0-test QT_ROOT=/path/to/Qt/6.8.3/macos bash scripts/package-macos.sh
+VERSION=0.1.0-test QT_ROOT=/path/to/Qt/6.8.3/msvc2022_64 bash scripts/package-windows.sh
+VERSION=0.1.0-test QT_ROOT=/path/to/Qt/6.8.3/gcc_64 bash scripts/package-linux.sh
+```
+
+Теги создаются только с зелёного `main`; локальная сборка без ldflags по-прежнему показывает `0.1.0-dev`.
 
 ## Что проверяется в первой версии
 
@@ -94,11 +157,15 @@ core/                     Go core (CLI + JSON-RPC)
   internal/storage/       SQLite: профили серверов и история снимков
   internal/diff/          детерминированное сравнение двух снимков
   internal/redact/        редакция IP/ключей
-ui/                       Qt6 Widgets UI (каркас)
+ui/                       Qt6 Widgets UI
   rpc/                    JsonRpcClient поверх QProcess (NDJSON)
-  tests/                  QTest + fake core
+  packaging/              Info.plist, .desktop и иконка для релизных пакетов
+  tests/                  QTest + fake core + edge JsonRpcClient + contract с реальным core
+scripts/                  скрипты упаковки релизов macOS/Windows/Linux
 shared/protocol/          описание протокола UI↔core
-fixtures/                 обезличенные примеры (план)
+fixtures/                 синтетические обезличенные примеры probes + golden снимка
+THIRD_PARTY_NOTICES.md    уведомления о Qt/LGPLv3
+LICENSES/                 текст LGPL-3.0-only
 ```
 
 ## Работа с Git
@@ -108,7 +175,7 @@ fixtures/                 обезличенные примеры (план)
 - прямой push в `main` запрещён — изменения только через Pull Request;
 - force push и удаление ветки запрещены;
 - требуется линейная история (используется squash merge) и разрешение обсуждений;
-- обязательны проверки CI `ci-gate` (агрегирует core на Linux/Windows, staticcheck и actionlint; macOS-job запускается на main/nightly/manual и не блокирует PR из-за дефицита GitHub-hosted macOS раннеров) и `security-gate` (govulncheck и dependency-review на PR);
+- обязательны проверки CI `ci-gate` (агрегирует core и UI на Linux/Windows, staticcheck и actionlint; macOS-job с core и UI запускается на main/nightly/manual и не блокирует PR из-за дефицита GitHub-hosted macOS раннеров) и `security-gate` (govulncheck и dependency-review на PR); ночной запуск дополнительно гоняет короткий fuzz по парсерам и RPC (не блокирует PR);
 - после merge ветка PR удаляется автоматически.
 
 Порядок работы:

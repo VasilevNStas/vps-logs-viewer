@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=vps-logs-viewer
+Comment=Read-only VPS/VDS security audit over SSH
+Exec=vpslv-ui
+Icon=vpslv-ui
+Terminal=false
+Categories=Network;System;

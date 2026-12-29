@@ -1,0 +1,11 @@
+PASSWD
+root:x:0:0:root:/root:/bin/bash
+daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
+deploy:x:1000:1000:Deploy:/home/deploy:/bin/bash
+backdoor:x:0:0:Backdoor:/root:/bin/sh
+agent:x:1001:1001::/home/agent:/bin/bash
+nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin
+GROUP
+root:x:0:
+sudo:x:27:deploy
+adm:x:4:deploy,agent
