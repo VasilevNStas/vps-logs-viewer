@@ -108,7 +108,7 @@ fixtures/                 обезличенные примеры (план)
 - прямой push в `main` запрещён — изменения только через Pull Request;
 - force push и удаление ветки запрещены;
 - требуется линейная история (используется squash merge) и разрешение обсуждений;
-- обязательна проверка CI `ci-gate` (агрегирует core на Linux/Windows, staticcheck и actionlint; macOS-job запускается на main/nightly/manual и не блокирует PR из-за дефицита GitHub-hosted macOS раннеров);
+- обязательны проверки CI `ci-gate` (агрегирует core на Linux/Windows, staticcheck и actionlint; macOS-job запускается на main/nightly/manual и не блокирует PR из-за дефицита GitHub-hosted macOS раннеров) и `security-gate` (govulncheck и dependency-review на PR);
 - после merge ветка PR удаляется автоматически.
 
 Порядок работы:
