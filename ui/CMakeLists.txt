@@ -49,6 +49,9 @@ if(BUILD_TESTING)
     target_link_libraries(tst_real_core PRIVATE vpslv-ui-lib Qt6::Test)
     vpslv_set_warnings(tst_real_core)
 
-    add_test(NAME tst_real_core COMMAND tst_real_core)
-    set_tests_properties(tst_real_core PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    add_test(NAME tst_real_core COMMAND tst_real_core -o tst_real_core.txt,txt -o -,txt)
+    set_tests_properties(tst_real_core PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+    )
 endif()

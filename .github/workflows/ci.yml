@@ -180,7 +180,7 @@ jobs:
           fi
           qt_root="${qt_config%/lib/cmake/Qt6/Qt6Config.cmake}"
           if [ "$RUNNER_OS" = "Windows" ]; then
-            echo "$(cygpath -w "$qt_root/bin")" >> "$GITHUB_PATH"
+            cygpath -w "$qt_root/bin" >> "$GITHUB_PATH"
             qt_root="$(cygpath -m "$qt_root")"
           fi
           echo "QT_PLUGIN_PATH=$qt_root/plugins" >> "$GITHUB_ENV"
@@ -204,16 +204,31 @@ jobs:
         run: |
           set -o pipefail
           log="ctest-ui-${{ matrix.id }}.log"
+          result="build/ui/tst_real_core.txt"
+          rm -f "$result"
           args=(--test-dir build/ui --output-on-failure --timeout 120 -V)
           if [ "$RUNNER_OS" = "Windows" ]; then
             args+=(-C Release)
           fi
+          set +e
           ctest "${args[@]}" | tee "$log"
-          if grep -Eq 'SKIP +: ' "$log"; then
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ -f "$result" ]; then
+            cat "$result"
+          fi
+          if [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+          if [ ! -f "$result" ]; then
+            echo "::error title=Missing real-core result::tst_real_core did not write QTest results"
+            exit 1
+          fi
+          if grep -Eq '^SKIP +: ' "$result"; then
             echo "::error title=Real-core contract test skipped::tst_real_core reported QSKIP"
             exit 1
           fi
-          grep -Eq 'PASS +: RealCoreTest::contract\(\)' "$log"
+          grep -Eq '^PASS +: RealCoreTest::contract\(\)' "$result"
 
       - name: Upload UI artifacts
         if: always()
@@ -226,6 +241,7 @@ jobs:
             ${{ matrix.bin_dir }}/tst_ui${{ matrix.exe }}
             ${{ matrix.bin_dir }}/tst_real_core${{ matrix.exe }}
             build/core/vpslv-core${{ matrix.exe }}
+            build/ui/tst_real_core.txt
             ctest-ui-${{ matrix.id }}.log
           retention-days: 7
           if-no-files-found: warn
@@ -326,12 +342,27 @@ jobs:
         run: |
           set -o pipefail
           log="ctest-ui-macos.log"
+          result="build/ui/tst_real_core.txt"
+          rm -f "$result"
+          set +e
           ctest --test-dir build/ui --output-on-failure --timeout 120 -V | tee "$log"
-          if grep -Eq 'SKIP +: ' "$log"; then
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ -f "$result" ]; then
+            cat "$result"
+          fi
+          if [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+          if [ ! -f "$result" ]; then
+            echo "::error title=Missing real-core result::tst_real_core did not write QTest results"
+            exit 1
+          fi
+          if grep -Eq '^SKIP +: ' "$result"; then
             echo "::error title=Real-core contract test skipped::tst_real_core reported QSKIP"
             exit 1
           fi
-          grep -Eq 'PASS +: RealCoreTest::contract\(\)' "$log"
+          grep -Eq '^PASS +: RealCoreTest::contract\(\)' "$result"
 
       - name: Upload UI artifacts
         if: always()
@@ -344,6 +375,7 @@ jobs:
             build/ui/tst_ui
             build/ui/tst_real_core
             build/core/vpslv-core
+            build/ui/tst_real_core.txt
             ctest-ui-macos.log
           retention-days: 7
           if-no-files-found: warn

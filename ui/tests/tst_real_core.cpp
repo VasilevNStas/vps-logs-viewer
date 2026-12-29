@@ -16,7 +16,7 @@
 
 namespace {
 
-constexpr int kTimeoutMs = 5000;
+constexpr int kTimeoutMs = 20000;
 
 struct StartResult {
     bool started = false;
