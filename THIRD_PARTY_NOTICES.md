@@ -17,3 +17,9 @@ Qt Widgets, platform plugins, and related Qt libraries).
 
 Qt and the Qt logo are trademarks of The Qt Company Ltd. This project is not
 affiliated with or endorsed by The Qt Company.
+
+## Microsoft Visual C++ Runtime
+
+Windows packages include Microsoft Visual C++ runtime DLLs (`vcruntime140.dll`,
+`msvcp140.dll`, and related files from `Microsoft.VC143.CRT`). They are
+redistributed unmodified under the Microsoft Visual Studio redistributable terms.
