@@ -89,14 +89,130 @@ jobs:
         working-directory: core
         run: go build ./...
 
+  ui:
+    name: ui (${{ matrix.id }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: linux
+            runner: ubuntu-22.04
+            qt_arch: linux_gcc_64
+            exe: ""
+            bin_dir: build/ui
+          - id: windows
+            runner: windows-2022
+            qt_arch: win64_msvc2022_64
+            exe: ".exe"
+            bin_dir: build/ui/Release
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (supports SHA-256 repos)
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.x'
+          cache: true
+          cache-dependency-path: core/go.sum
+
+      - name: Install Linux Qt dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1 libegl1 libxkbcommon0 libxkbcommon-x11-0 \
+            libxcb-cursor0 libfontconfig1 libdbus-1-3 libgl1-mesa-dev ninja-build
+
+      - name: Install Qt 6.8.3
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        with:
+          version: '6.8.3'
+          arch: ${{ matrix.qt_arch }}
+          archives: 'qtbase'
+          cache: true
+
+      - name: Build core for UI contract test
+        shell: bash
+        run: |
+          mkdir -p build/core
+          (cd core && go build -o "../build/core/vpslv-core${{ matrix.exe }}" ./cmd/vpslv-core)
+          core="$PWD/build/core/vpslv-core${{ matrix.exe }}"
+          if command -v cygpath >/dev/null 2>&1; then
+            core="$(cygpath -w "$core")"
+          fi
+          echo "VPSLV_CORE=$core" >> "$GITHUB_ENV"
+
+      - name: Configure UI
+        shell: bash
+        run: |
+          qt_root="$QT_ROOT_DIR"
+          if command -v cygpath >/dev/null 2>&1; then
+            qt_root="$(cygpath -m "$qt_root")"
+          fi
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cmake -S ui -B build/ui -G "Visual Studio 17 2022" -A x64 -DCMAKE_PREFIX_PATH="$qt_root"
+          else
+            cmake -S ui -B build/ui -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$qt_root"
+          fi
+
+      - name: Build UI
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cmake --build build/ui --config Release --parallel
+          else
+            cmake --build build/ui --parallel
+          fi
+
+      - name: Test UI and real-core contract
+        shell: bash
+        run: |
+          set -o pipefail
+          log="ctest-ui-${{ matrix.id }}.log"
+          args=(--test-dir build/ui --output-on-failure --timeout 120 -V)
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            args+=(-C Release)
+          fi
+          ctest "${args[@]}" | tee "$log"
+          if grep -Eq 'SKIP +: ' "$log"; then
+            echo "::error title=Real-core contract test skipped::tst_real_core reported QSKIP"
+            exit 1
+          fi
+          grep -Eq 'PASS +: RealCoreTest::contract\(\)' "$log"
+
+      - name: Upload UI artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-build-${{ matrix.id }}
+          path: |
+            ${{ matrix.bin_dir }}/vpslv-ui${{ matrix.exe }}
+            ${{ matrix.bin_dir }}/vpslv-fake-core${{ matrix.exe }}
+            ${{ matrix.bin_dir }}/tst_ui${{ matrix.exe }}
+            ${{ matrix.bin_dir }}/tst_real_core${{ matrix.exe }}
+            build/core/vpslv-core${{ matrix.exe }}
+            ctest-ui-${{ matrix.id }}.log
+          retention-days: 7
+          if-no-files-found: warn
+
   # GitHub-hosted macOS capacity is constrained (Dec 2026): jobs often queue
-  # ~10-15 min and are cancelled before getting a runner. Keep macOS coverage
-  # on main/nightly/manual runs, not as a PR merge blocker until capacity recovers.
+  # ~10-15 min and are cancelled before getting a runner. Keep core + UI
+  # coverage on main/nightly/manual runs, not as a PR merge blocker until
+  # capacity recovers.
   macos:
-    name: core (macos)
+    name: macos (core + ui)
     if: github.event_name != 'pull_request'
     runs-on: macos-15-intel
-    timeout-minutes: 15
+    timeout-minutes: 30
+    env:
+      QT_QPA_PLATFORM: offscreen
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (supports SHA-256 repos)
@@ -133,6 +249,56 @@ jobs:
       - name: go build
         working-directory: core
         run: go build ./...
+
+      - name: Build core for UI contract test
+        shell: bash
+        run: |
+          mkdir -p build/core
+          (cd core && go build -o ../build/core/vpslv-core ./cmd/vpslv-core)
+          echo "VPSLV_CORE=$PWD/build/core/vpslv-core" >> "$GITHUB_ENV"
+
+      - name: Install Qt 6.8.3
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        with:
+          version: '6.8.3'
+          arch: clang_64
+          archives: 'qtbase'
+          cache: true
+
+      - name: Configure UI
+        shell: bash
+        run: cmake -S ui -B build/ui -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR"
+
+      - name: Build UI
+        shell: bash
+        run: cmake --build build/ui --parallel
+
+      - name: Test UI and real-core contract
+        shell: bash
+        run: |
+          set -o pipefail
+          log="ctest-ui-macos.log"
+          ctest --test-dir build/ui --output-on-failure --timeout 120 -V | tee "$log"
+          if grep -Eq 'SKIP +: ' "$log"; then
+            echo "::error title=Real-core contract test skipped::tst_real_core reported QSKIP"
+            exit 1
+          fi
+          grep -Eq 'PASS +: RealCoreTest::contract\(\)' "$log"
+
+      - name: Upload UI artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-build-macos
+          path: |
+            build/ui/vpslv-ui
+            build/ui/vpslv-fake-core
+            build/ui/tst_ui
+            build/ui/tst_real_core
+            build/core/vpslv-core
+            ctest-ui-macos.log
+          retention-days: 7
+          if-no-files-found: warn
 
   staticcheck:
     name: staticcheck
@@ -183,7 +349,7 @@ jobs:
   gate:
     name: ci-gate
     if: always()
-    needs: [core, staticcheck, actionlint]
+    needs: [core, ui, staticcheck, actionlint]
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
