@@ -89,7 +89,7 @@ VPSLV_DB=:memory: VPSLV_CORE="$PWD/bin/vpslv-core" ./build/ui/vpslv-ui
 
 Требования: Go (latest stable), OpenSSH и открытый SSH-доступ по алиасу; для UI — Qt6. Никаких изменений на сервере не выполняется.
 
-### Релизы core (CD)
+### Релизы (CD)
 
 Релизы публикуются workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) по тегу `v<semver>` (например, `v0.1.0-alpha.1` — prerelease) или запускаются вручную в dry-run режиме без публикации:
 
@@ -97,14 +97,32 @@ VPSLV_DB=:memory: VPSLV_CORE="$PWD/bin/vpslv-core" ./build/ui/vpslv-ui
 gh workflow run release.yml -f version=0.1.0-alpha.1
 ```
 
-Workflow проверяет, что коммит находится в `main`, прогоняет `go test`, собирает `vpslv-core` под Linux/macOS (`amd64`/`arm64`) и Windows (`amd64`) с `CGO_ENABLED=0`, `-trimpath` и версией через `-ldflags "-s -w -X main.version=<version>"`, smoke-проверяет `version`, создаёт `SHA256SUMS` и provenance attestations (`actions/attest`). Publish-job с `contents: write` идемпотентно создаёт/обновляет GitHub Release (`--generate-notes`).
+Workflow проверяет, что коммит находится в `main`, прогоняет `go test`, собирает `vpslv-core` под Linux/macOS (`amd64`/`arm64`) и Windows (`amd64`) с `CGO_ENABLED=0`, `-trimpath` и версией через `-ldflags "-s -w -X main.version=<version>"`, собирает UI-пакеты с bundled Qt для macOS/Windows/Linux, smoke-проверяет запуск и содержимое, создаёт `SHA256SUMS` и provenance attestations (`actions/attest`). Publish-job с `contents: write` идемпотентно создаёт/обновляет GitHub Release (`--generate-notes`).
 
-Артефакты: `vpslv-core_<version>_linux_{amd64,arm64}.tar.gz`, `vpslv-core_<version>_darwin_{amd64,arm64}.tar.gz`, `vpslv-core_<version>_windows_amd64.zip`, `SHA256SUMS`. Проверка после скачивания:
+Артефакты core: `vpslv-core_<version>_linux_{amd64,arm64}.tar.gz`, `vpslv-core_<version>_darwin_{amd64,arm64}.tar.gz`, `vpslv-core_<version>_windows_amd64.zip`.
+
+Артефакты UI (пользователю не нужны Qt и Visual Studio):
+
+- **macOS 13+ (universal x86_64+arm64):** `vpslv-ui_<version>_macos-universal.zip` — распаковать и открыть `vpslv-ui.app` (внутри Qt frameworks и `vpslv-core`).
+- **Windows 10 1809+ x64:** `vpslv-ui_<version>_windows-x64.zip` — portable-каталог с `vpslv-ui.exe`, `vpslv-core.exe`, Qt DLL/плагинами и MSVC runtime DLL. Нужен компонент Windows «Клиент OpenSSH» (необязательный компонент Windows 10+).
+- **Linux Ubuntu 22.04+ (glibc 2.35+):** `vpslv-ui_<version>_linux-x86_64.AppImage` (`chmod +x` и запуск) и запасной `vpslv-ui_<version>_linux-x86_64.tar.gz` (распаковать и запустить `./AppRun`; тоже с bundled Qt). Если AppImage не запускается без FUSE, используйте tar.gz или `--appimage-extract-and-run`.
+
+В каждом UI-пакете лежат `LICENSE`, `THIRD_PARTY_NOTICES.md` и `LICENSES/LGPL-3.0-only.txt` (Qt 6.8.3, LGPLv3, динамическая линковка). Пакеты macOS/Windows подписываются только при настроенных секретах подписи (`MACOS_CERTIFICATE`, `MACOS_CERTIFICATE_PWD`, `MACOS_KEYCHAIN_PWD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`); без них пакеты unsigned — Gatekeeper покажет предупреждение («Open Anyway»), SmartScreen — «Подробнее → Выполнить в любом случае».
+
+Проверка после скачивания:
 
 ```bash
 gh release download <tag>
-sha256sum -c SHA256SUMS
+sha256sum -c SHA256SUMS           # macOS: shasum -a 256 -c SHA256SUMS
 gh attestation verify <artifact> --repo VasilevNStas/vps-logs-viewer
+```
+
+Локальная проверка упаковки (нужны Go 1.27+, Qt 6.8.3 и инструменты платформы):
+
+```bash
+VERSION=0.1.0-test QT_ROOT=/path/to/Qt/6.8.3/macos bash scripts/package-macos.sh
+VERSION=0.1.0-test QT_ROOT=/path/to/Qt/6.8.3/msvc2022_64 bash scripts/package-windows.sh
+VERSION=0.1.0-test QT_ROOT=/path/to/Qt/6.8.3/gcc_64 bash scripts/package-linux.sh
 ```
 
 Теги создаются только с зелёного `main`; локальная сборка без ldflags по-прежнему показывает `0.1.0-dev`.
@@ -141,9 +159,13 @@ core/                     Go core (CLI + JSON-RPC)
   internal/redact/        редакция IP/ключей
 ui/                       Qt6 Widgets UI
   rpc/                    JsonRpcClient поверх QProcess (NDJSON)
+  packaging/              Info.plist, .desktop и иконка для релизных пакетов
   tests/                  QTest + fake core + edge JsonRpcClient + contract с реальным core
+scripts/                  скрипты упаковки релизов macOS/Windows/Linux
 shared/protocol/          описание протокола UI↔core
 fixtures/                 синтетические обезличенные примеры probes + golden снимка
+THIRD_PARTY_NOTICES.md    уведомления о Qt/LGPLv3
+LICENSES/                 текст LGPL-3.0-only
 ```
 
 ## Работа с Git
