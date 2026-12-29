@@ -89,6 +89,26 @@ VPSLV_DB=:memory: VPSLV_CORE="$PWD/bin/vpslv-core" ./build/ui/vpslv-ui
 
 Требования: Go (latest stable), OpenSSH и открытый SSH-доступ по алиасу; для UI — Qt6. Никаких изменений на сервере не выполняется.
 
+### Релизы core (CD)
+
+Релизы публикуются workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) по тегу `v<semver>` (например, `v0.1.0-alpha.1` — prerelease) или запускаются вручную в dry-run режиме без публикации:
+
+```bash
+gh workflow run release.yml -f version=0.1.0-alpha.1
+```
+
+Workflow проверяет, что коммит находится в `main`, прогоняет `go test`, собирает `vpslv-core` под Linux/macOS (`amd64`/`arm64`) и Windows (`amd64`) с `CGO_ENABLED=0`, `-trimpath` и версией через `-ldflags "-s -w -X main.version=<version>"`, smoke-проверяет `version`, создаёт `SHA256SUMS` и provenance attestations (`actions/attest`). Publish-job с `contents: write` идемпотентно создаёт/обновляет GitHub Release (`--generate-notes`).
+
+Артефакты: `vpslv-core_<version>_linux_{amd64,arm64}.tar.gz`, `vpslv-core_<version>_darwin_{amd64,arm64}.tar.gz`, `vpslv-core_<version>_windows_amd64.zip`, `SHA256SUMS`. Проверка после скачивания:
+
+```bash
+gh release download <tag>
+sha256sum -c SHA256SUMS
+gh attestation verify <artifact> --repo VasilevNStas/vps-logs-viewer
+```
+
+Теги создаются только с зелёного `main`; локальная сборка без ldflags по-прежнему показывает `0.1.0-dev`.
+
 ## Что проверяется в первой версии
 
 - действующая конфигурация SSH (`sshd_config` + `sshd_config.d/*.conf`, с учётом `Include` и приоритета первого значения);
