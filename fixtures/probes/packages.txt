@@ -1,0 +1,4 @@
+MANAGER apt
+base-files/stable 13.8+deb13u8 amd64 [upgradable from: 13.8+deb13u7]
+openssl/stable-security 3.5.1-1 amd64 [upgradable from: 3.5.0-1]
+docker.io/trixie 24.0 [upgradable from: 23.0]

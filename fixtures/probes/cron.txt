@@ -1,0 +1,8 @@
+USERCRON_BEGIN
+# m h dom mon dow command
+*/5 * * * * /usr/local/bin/healthcheck
+USERCRON_END
+SYSTEMCRON_BEGIN
+/etc/cron.d/e2scrub_all
+/etc/cron.daily/apt-compat
+SYSTEMCRON_END

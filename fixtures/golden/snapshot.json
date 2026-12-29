@@ -1,0 +1,348 @@
+{
+  "schema_version": "0.1",
+  "id": "20261220T120000Z",
+  "server": "demo-vps",
+  "collected_at": "2026-12-20T12:00:00Z",
+  "duration_ms": 0,
+  "partial": false,
+  "system": {
+    "os": "Debian GNU/Linux 13 (trixie)",
+    "os_id": "debian",
+    "os_version": "13",
+    "kernel": "Linux 6.1.0-demo x86_64",
+    "uptime": "up 5 days, 4 hours"
+  },
+  "facts": {
+    "ssh": {
+      "permit_root_login": "yes",
+      "password_authentication": "yes",
+      "pubkey_authentication": "yes",
+      "permit_empty_passwords": "no",
+      "x11_forwarding": "yes",
+      "ports": [
+        "22"
+      ],
+      "sources": [
+        "/etc/ssh/sshd_config",
+        "/etc/ssh/sshd_config.d/50-cloud-init.conf"
+      ]
+    },
+    "users": {
+      "uid_zero": [
+        "root",
+        "backdoor"
+      ],
+      "shell_users": [
+        {
+          "name": "root",
+          "uid": 0,
+          "home": "/root",
+          "shell": "/bin/bash"
+        },
+        {
+          "name": "deploy",
+          "uid": 1000,
+          "home": "/home/deploy",
+          "shell": "/bin/bash"
+        },
+        {
+          "name": "backdoor",
+          "uid": 0,
+          "home": "/root",
+          "shell": "/bin/sh"
+        },
+        {
+          "name": "agent",
+          "uid": 1001,
+          "home": "/home/agent",
+          "shell": "/bin/bash"
+        }
+      ],
+      "sudo_users": [
+        "deploy"
+      ]
+    },
+    "open_ports": [
+      {
+        "protocol": "tcp",
+        "address": "0.0.0.0",
+        "port": 22,
+        "public": true
+      },
+      {
+        "protocol": "tcp",
+        "address": "::",
+        "port": 443,
+        "public": true
+      },
+      {
+        "protocol": "tcp",
+        "address": "0.0.0.0",
+        "port": 3306,
+        "public": true
+      },
+      {
+        "protocol": "tcp",
+        "address": "127.0.0.1",
+        "port": 5432,
+        "public": false
+      }
+    ],
+    "firewall": {
+      "installed": [
+        "iptables",
+        "ufw"
+      ],
+      "active_units": [
+        "ufw"
+      ],
+      "status": "active",
+      "detail": "Status: active; To                         Action      From; --                         ------      ----; 22/tcp                     ALLOW       Anywhere"
+    },
+    "ssh_keys": [
+      {
+        "path": "/home/deploy/.ssh/authorized_keys",
+        "mode": "600",
+        "owner": "deploy",
+        "group": "deploy",
+        "keys": 1,
+        "readable": true
+      },
+      {
+        "path": "/root/.ssh/authorized_keys",
+        "mode": "644",
+        "owner": "root",
+        "group": "root",
+        "keys": 0,
+        "readable": false
+      }
+    ],
+    "ssh_dirs": [
+      {
+        "path": "/home/deploy/.ssh",
+        "mode": "700",
+        "owner": "deploy",
+        "group": "deploy"
+      },
+      {
+        "path": "/root/.ssh",
+        "mode": "755",
+        "owner": "root",
+        "group": "root"
+      }
+    ],
+    "cron": {
+      "user_crontab_present": true,
+      "user_crontab": [
+        "# m h dom mon dow command",
+        "*/5 * * * * /usr/local/bin/healthcheck"
+      ],
+      "system_cron_files": [
+        "/etc/cron.d/e2scrub_all",
+        "/etc/cron.daily/apt-compat"
+      ]
+    },
+    "packages": {
+      "manager": "apt",
+      "upgradable": 3,
+      "security_upgradable": 1
+    },
+    "docker": {
+      "available": true,
+      "containers": [
+        {
+          "name": "web",
+          "image": "nginx:1.27",
+          "ports": "0.0.0.0:80-\u003e80/tcp"
+        },
+        {
+          "name": "db",
+          "image": "postgres:16",
+          "ports": "127.0.0.1:5432-\u003e5432/tcp"
+        }
+      ]
+    },
+    "resources": {
+      "uptime": "12:00:00 up 5 days,  4:00,  1 user,  load average: 0.10, 0.05, 0.01",
+      "disk_root": "/dev/vda1        39G   12G   26G  32% /"
+    },
+    "auth_log": {
+      "source": "journalctl",
+      "readable": true,
+      "lines_parsed": 6,
+      "failed_logins": 2,
+      "invalid_users": 1,
+      "successful_logins": 2,
+      "sudo_commands": 1
+    },
+    "services": {
+      "fail2ban_installed": false,
+      "fail2ban_state": "inactive"
+    }
+  },
+  "events": [
+    {
+      "time": "2026-12-20T10:00:01+03:00",
+      "kind": "ssh_login_failed",
+      "source": "journalctl",
+      "actor": "admin",
+      "source_ip": "203.0.113.10",
+      "message": "Failed password for invalid user admin from 203.0.113.10 port 50000 ssh2"
+    },
+    {
+      "time": "2026-12-20T10:00:02+03:00",
+      "kind": "ssh_invalid_user",
+      "source": "journalctl",
+      "actor": "admin",
+      "source_ip": "203.0.113.10",
+      "message": "Invalid user admin from 203.0.113.10 port 50000"
+    },
+    {
+      "time": "2026-12-20T10:00:03+03:00",
+      "kind": "ssh_login_success",
+      "source": "journalctl",
+      "actor": "deploy",
+      "source_ip": "203.0.113.20",
+      "method": "publickey",
+      "message": "Accepted publickey for deploy from 203.0.113.20 port 51000 ssh2: ED25519 SHA256:demo"
+    },
+    {
+      "time": "2026-12-20T10:00:04+03:00",
+      "kind": "ssh_login_failed",
+      "source": "journalctl",
+      "actor": "root",
+      "source_ip": "203.0.113.30",
+      "message": "Failed password for root from 203.0.113.30 port 52000 ssh2"
+    },
+    {
+      "time": "2026-12-20T10:00:05+03:00",
+      "kind": "ssh_login_success",
+      "source": "journalctl",
+      "actor": "root",
+      "source_ip": "203.0.113.40",
+      "method": "password",
+      "message": "Accepted password for root from 203.0.113.40 port 53000 ssh2"
+    },
+    {
+      "time": "2026-12-20T10:00:06+03:00",
+      "kind": "sudo_command",
+      "source": "journalctl",
+      "actor": "deploy",
+      "message": "/usr/bin/apt update"
+    }
+  ],
+  "findings": [
+    {
+      "rule_id": "uid_zero_extra",
+      "severity": "critical",
+      "category": "users",
+      "title": "Найдены дополнительные пользователи с UID 0",
+      "summary": "Кроме root, на сервере есть учётные записи с UID 0. Это скрытые администраторы с полными правами; так часто закрепляются после взлома.",
+      "recommendation": "Выясните, откуда взялись эти учётные записи. Если вы их не создавали — считайте сервер скомпрометированным: смените пароли/ключи, проверьте автозапуск и cron, при необходимости пересоздайте сервер. Лишние UID 0 удалите.",
+      "evidence": [
+        "UID 0: backdoor"
+      ]
+    },
+    {
+      "rule_id": "ssh_root_login_enabled",
+      "severity": "high",
+      "category": "ssh",
+      "title": "Разрешён вход по SSH под root",
+      "summary": "В действующей конфигурации SSH включён прямой вход под пользователем root (PermitRootLogin yes). При подборе пароля или утечке ключа это сразу даёт атакующему полный доступ к серверу.",
+      "recommendation": "Отключите прямой вход root: в /etc/ssh/sshd_config.d/*.conf укажите «PermitRootLogin no», проверьте конфиг через «sshd -t» и перезапустите ssh (sudo systemctl restart ssh). Используйте обычного пользователя с sudo.",
+      "evidence": [
+        "PermitRootLogin = yes"
+      ]
+    },
+    {
+      "rule_id": "risky_exposed_port",
+      "severity": "high",
+      "category": "network",
+      "title": "Наружу открыт чувствительный порт",
+      "summary": "На внешнем интерфейсе слушает порт, который часто принадлежит базе данных или административному сервису. Такие сервисы не должны быть доступны из интернета без крайней необходимости.",
+      "recommendation": "Закройте порт файерволом (ufw/nftables) или привяжите сервис к 127.0.0.1. Для внешнего доступа используйте VPN или SSH-туннель. Убедитесь, что на сервисе установлен пароль.",
+      "evidence": [
+        "mysql/tcp (3306) слушает 0.0.0.0"
+      ]
+    },
+    {
+      "rule_id": "ssh_root_login_success",
+      "severity": "high",
+      "category": "logs",
+      "title": "Зафиксирован успешный вход root по SSH",
+      "summary": "В журнале есть успешный вход под root через SSH. Если это были не вы, сервер мог быть скомпрометирован.",
+      "recommendation": "Проверьте, ваш ли это вход. Если нет — смените пароли и ключи, проверьте authorized_keys, cron, systemd-юниты и процессы, при необходимости пересоздайте сервер.",
+      "evidence": [
+        "успешных входов root: 1"
+      ]
+    },
+    {
+      "rule_id": "ssh_password_auth_enabled",
+      "severity": "medium",
+      "category": "ssh",
+      "title": "SSH допускает вход по паролю",
+      "summary": "В действующей конфигурации SSH включена аутентификация по паролю (PasswordAuthentication yes). Ботнеты постоянно подбирают пароли; ключи надёжнее.",
+      "recommendation": "Убедитесь, что вход по SSH-ключу настроен, затем отключите вход по паролю: «PasswordAuthentication no» в /etc/ssh/sshd_config.d/*.conf, проверьте через «sshd -t» и перезапустите ssh.",
+      "evidence": [
+        "PasswordAuthentication = yes"
+      ]
+    },
+    {
+      "rule_id": "ssh_key_permissions",
+      "severity": "medium",
+      "category": "ssh",
+      "title": "Слишком открытые права на файлы SSH-ключей",
+      "summary": "Файлы authorized_keys или каталог .ssh доступны группе/другим пользователям. Это может позволить подменить ключ и получить доступ к серверу.",
+      "recommendation": "Выставьте права: chmod 700 ~/.ssh и chmod 600 ~/.ssh/authorized_keys (владелец — сам пользователь).",
+      "evidence": [
+        "/root/.ssh: режим 755 (нужно 700)",
+        "/root/.ssh/authorized_keys: режим 644 (нужно 600/400)"
+      ]
+    },
+    {
+      "rule_id": "security_updates_pending",
+      "severity": "medium",
+      "category": "updates",
+      "title": "Есть обновления безопасности",
+      "summary": "Для системы доступны обновления из репозитория безопасности. Неустановленные патчи — одна из самых частых причин компрометации сервера.",
+      "recommendation": "Установите обновления: «sudo apt update \u0026\u0026 sudo apt upgrade -y», затем при необходимости перезагрузите сервер. Делайте это регулярно.",
+      "evidence": [
+        "обновлений безопасности: 1 (всего доступно: 3)"
+      ]
+    },
+    {
+      "rule_id": "ssh_password_login_success",
+      "severity": "low",
+      "category": "logs",
+      "title": "Зафиксирован вход по SSH с паролем",
+      "summary": "В журнале есть успешный SSH-вход по паролю. Если вы уже используете ключи, вход по паролю лучше отключить.",
+      "recommendation": "Перейдите на SSH-ключи и установите «PasswordAuthentication no».",
+      "evidence": [
+        "успешных входов по паролю: 1"
+      ]
+    },
+    {
+      "rule_id": "fail2ban_inactive",
+      "severity": "low",
+      "category": "ssh",
+      "title": "fail2ban не активен при включённом входе по паролю",
+      "summary": "SSH допускает вход по паролю, но fail2ban не активен. Он автоматически блокирует IP после серии неудачных попыток и снижает шум ботнетов.",
+      "recommendation": "Установите и включите fail2ban либо (лучше) отключите вход по паролю в SSH.",
+      "evidence": [
+        "состояние fail2ban: inactive",
+        "fail2ban не установлен"
+      ]
+    }
+  ],
+  "summary": {
+    "status": "risk",
+    "counts": {
+      "critical": 1,
+      "high": 3,
+      "info": 0,
+      "low": 2,
+      "medium": 3
+    },
+    "events": 6
+  }
+}

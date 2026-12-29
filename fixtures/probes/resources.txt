@@ -1,0 +1,4 @@
+UPTIME
+ 12:00:00 up 5 days,  4:00,  1 user,  load average: 0.10, 0.05, 0.01
+DISK
+/dev/vda1        39G   12G   26G  32% /

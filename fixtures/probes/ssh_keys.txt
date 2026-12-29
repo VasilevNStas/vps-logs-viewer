@@ -1,0 +1,4 @@
+SSHDIR	700 deploy deploy	/home/deploy/.ssh
+SSHDIR	755 root root	/root/.ssh
+KEYFILE	readable	600 deploy deploy	1	/home/deploy/.ssh/authorized_keys
+KEYFILE	unreadable	644 root root	/root/.ssh/authorized_keys
