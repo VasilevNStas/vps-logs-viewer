@@ -28,24 +28,31 @@ StartResult waitForStart(JsonRpcClient &client, const QString &corePath) {
     StartResult result;
     QEventLoop loop;
     QTimer timer;
+    bool done = false;
     timer.setSingleShot(true);
 
+    auto finish = [&] {
+        done = true;
+        loop.quit();
+    };
     QObject::connect(&client, &JsonRpcClient::started, &loop, [&] {
         result.started = true;
-        loop.quit();
+        finish();
     });
     QObject::connect(&client, &JsonRpcClient::transportError, &loop, [&](const QString &message) {
         result.transportError = message;
-        loop.quit();
+        finish();
     });
     QObject::connect(&timer, &QTimer::timeout, &loop, [&] {
         result.timedOut = true;
-        loop.quit();
+        finish();
     });
 
     timer.start(kTimeoutMs);
     client.start(corePath);
-    loop.exec();
+    if (!done) {
+        loop.exec();
+    }
     timer.stop();
     return result;
 }
@@ -62,15 +69,20 @@ RpcReply call(JsonRpcClient &client, const QString &method, const QJsonObject &p
     RpcReply reply;
     QEventLoop loop;
     QTimer timer;
+    bool done = false;
     timer.setSingleShot(true);
 
+    auto finish = [&] {
+        done = true;
+        loop.quit();
+    };
     QObject::connect(&client, &JsonRpcClient::transportError, &loop, [&](const QString &message) {
         reply.transportError = message;
-        loop.quit();
+        finish();
     });
     QObject::connect(&timer, &QTimer::timeout, &loop, [&] {
         reply.timedOut = true;
-        loop.quit();
+        finish();
     });
 
     timer.start(kTimeoutMs);
@@ -79,14 +91,16 @@ RpcReply call(JsonRpcClient &client, const QString &method, const QJsonObject &p
         params,
         [&](const QJsonObject &result) {
             reply.result = result;
-            loop.quit();
+            finish();
         },
         [&](int code, const QString &message, const QJsonValue &) {
             reply.errorCode = code;
             reply.errorMessage = message;
-            loop.quit();
+            finish();
         });
-    loop.exec();
+    if (!done) {
+        loop.exec();
+    }
     timer.stop();
     return reply;
 }
