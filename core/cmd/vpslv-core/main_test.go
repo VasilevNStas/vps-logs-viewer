@@ -51,9 +51,14 @@ func TestMain(m *testing.M) {
 
 func runCLI(t *testing.T, env map[string]string, stdin string, args ...string) (string, string, int) {
 	t.Helper()
+	return runCLIAt(t, testBinary, env, stdin, args...)
+}
+
+func runCLIAt(t *testing.T, binary string, env map[string]string, stdin string, args ...string) (string, string, int) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, testBinary, args...)
+	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Env = mergedEnv(env)
 	cmd.Stdin = strings.NewReader(stdin)
 	var stdout, stderr bytes.Buffer
@@ -102,6 +107,35 @@ func TestCLIVersion(t *testing.T) {
 	}
 	if strings.TrimSpace(stdout) == "vpslv-core  (schema 0.1)" {
 		t.Fatalf("version output has empty version: %q", stdout)
+	}
+}
+
+func TestCLIVersionLdflagsInjection(t *testing.T) {
+	const injected = "9.9.9-test"
+	name := "vpslv-core-injected"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	binary := filepath.Join(t.TempDir(), name)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	build := exec.CommandContext(ctx, "go", "build", "-trimpath",
+		"-ldflags", "-s -w -X main.version="+injected, "-o", binary, ".")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build with ldflags: %v\n%s", err, out)
+	}
+
+	stdout, stderr, code := runCLIAt(t, binary, nil, "", "version")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
+	}
+	if stderr != "" {
+		t.Fatalf("stderr = %q, want empty", stderr)
+	}
+	want := "vpslv-core " + injected + " (schema 0.1)\n"
+	if stdout != want {
+		t.Fatalf("version output = %q, want %q", stdout, want)
 	}
 }
 
