@@ -52,6 +52,12 @@ cmake --build build/ui
 # UI-тесты (fake core, offscreen)
 ctest --test-dir build/ui --output-on-failure
 
+# Контракт UI ↔ реального core (handshake, version, rules.list, server.add/list/remove)
+cd core && go build -o ../bin/vpslv-core ./cmd/vpslv-core && cd ..
+VPSLV_CORE="$PWD/bin/vpslv-core" QT_QPA_PLATFORM=offscreen \
+  ctest --test-dir build/ui --output-on-failure -R tst_real_core
+# Без VPSLV_CORE contract-тест локально пропускается (QSKIP); в CI он обязателен.
+
 # Запуск окна; ядро ищется в VPSLV_CORE, рядом с бинарником, в ../../bin/ и PATH
 ./build/ui/vpslv-ui
 # или явно:
@@ -94,9 +100,9 @@ core/                     Go core (CLI + JSON-RPC)
   internal/storage/       SQLite: профили серверов и история снимков
   internal/diff/          детерминированное сравнение двух снимков
   internal/redact/        редакция IP/ключей
-ui/                       Qt6 Widgets UI (каркас)
+ui/                       Qt6 Widgets UI
   rpc/                    JsonRpcClient поверх QProcess (NDJSON)
-  tests/                  QTest + fake core
+  tests/                  QTest + fake core + contract с реальным core
 shared/protocol/          описание протокола UI↔core
 fixtures/                 обезличенные примеры (план)
 ```
@@ -108,7 +114,7 @@ fixtures/                 обезличенные примеры (план)
 - прямой push в `main` запрещён — изменения только через Pull Request;
 - force push и удаление ветки запрещены;
 - требуется линейная история (используется squash merge) и разрешение обсуждений;
-- обязательны проверки CI `ci-gate` (агрегирует core на Linux/Windows, staticcheck и actionlint; macOS-job запускается на main/nightly/manual и не блокирует PR из-за дефицита GitHub-hosted macOS раннеров) и `security-gate` (govulncheck и dependency-review на PR);
+- обязательны проверки CI `ci-gate` (агрегирует core и UI на Linux/Windows, staticcheck и actionlint; macOS-job с core и UI запускается на main/nightly/manual и не блокирует PR из-за дефицита GitHub-hosted macOS раннеров) и `security-gate` (govulncheck и dependency-review на PR);
 - после merge ветка PR удаляется автоматически.
 
 Порядок работы:
