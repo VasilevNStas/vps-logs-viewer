@@ -52,7 +52,8 @@ rm -rf "$build_dir" "$appdir" "$dist_dir/smoke-linux" "$tar_file" "$appimage"
 cmake -S ui -B "$build_dir" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_PREFIX_PATH="$QT_ROOT" \
-    -DCMAKE_INSTALL_PREFIX="$appdir/usr"
+    -DCMAKE_INSTALL_PREFIX="$appdir/usr" \
+    -DVPSLV_UI_VERSION="$VERSION"
 cmake --build "$build_dir" --parallel
 cmake --install "$build_dir"
 

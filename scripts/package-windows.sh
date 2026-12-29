@@ -18,7 +18,8 @@ mkdir -p "$dist_dir"
 
 cmake -S ui -B "$build_dir" -G "Visual Studio 17 2022" -A x64 \
     -DCMAKE_PREFIX_PATH="$QT_ROOT" \
-    -DCMAKE_INSTALL_BINDIR=.
+    -DCMAKE_INSTALL_BINDIR=. \
+    -DVPSLV_UI_VERSION="$VERSION"
 cmake --build "$build_dir" --config Release --parallel
 cmake --install "$build_dir" --config Release --prefix "$(cygpath -m "$stage")"
 

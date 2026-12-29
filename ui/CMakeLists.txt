@@ -2,6 +2,11 @@ cmake_minimum_required(VERSION 3.21)
 
 project(vpslv-ui VERSION 0.1.0 LANGUAGES CXX)
 
+set(VPSLV_UI_VERSION "${PROJECT_VERSION}-dev" CACHE STRING "UI version for bundle metadata and handshake")
+if(NOT VPSLV_UI_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$")
+    message(FATAL_ERROR "VPSLV_UI_VERSION must be semver, got '${VPSLV_UI_VERSION}'")
+endif()
+
 option(VPSLV_MACOS_BUNDLE "Build vpslv-ui as a macOS .app bundle" OFF)
 
 if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
@@ -27,10 +32,12 @@ add_library(vpslv-ui-lib STATIC
     CoreLocator.h
     MainWindow.cpp
     MainWindow.h
+    Version.h
     rpc/JsonRpcClient.cpp
     rpc/JsonRpcClient.h
 )
 target_include_directories(vpslv-ui-lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(vpslv-ui-lib PUBLIC VPSLV_UI_VERSION="${VPSLV_UI_VERSION}")
 target_link_libraries(vpslv-ui-lib PUBLIC Qt6::Widgets)
 vpslv_set_warnings(vpslv-ui-lib)
 
@@ -46,8 +53,8 @@ if(APPLE AND VPSLV_MACOS_BUNDLE)
     set_target_properties(vpslv-ui PROPERTIES
         MACOSX_BUNDLE_BUNDLE_NAME "vpslv-ui"
         MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.vasilevnstas.vpslvui"
-        MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
-        MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${VPSLV_UI_VERSION}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${VPSLV_UI_VERSION}"
         MACOSX_BUNDLE_COPYRIGHT "Copyright (c) 2026 Vasilev Stas"
         MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/packaging/Info.plist.in"
         INSTALL_RPATH "@executable_path/../Frameworks"
