@@ -44,4 +44,11 @@ if(BUILD_TESTING)
 
     add_test(NAME tst_ui COMMAND tst_ui)
     set_tests_properties(tst_ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    add_executable(tst_real_core tests/tst_real_core.cpp)
+    target_link_libraries(tst_real_core PRIVATE vpslv-ui-lib Qt6::Test)
+    vpslv_set_warnings(tst_real_core)
+
+    add_test(NAME tst_real_core COMMAND tst_real_core)
+    set_tests_properties(tst_real_core PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
