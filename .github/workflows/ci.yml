@@ -101,12 +101,14 @@ jobs:
             runner: ubuntu-22.04
             qt_host: linux
             qt_arch: linux_gcc_64
+            qt_archives: qtbase icu
             exe: ""
             bin_dir: build/ui
           - id: windows
             runner: windows-2022
             qt_host: windows
             qt_arch: win64_msvc2022_64
+            qt_archives: qtbase
             exe: ".exe"
             bin_dir: build/ui/Release
     env:
@@ -137,7 +139,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ github.workspace }}/.qt
-          key: qt-6.8.3-qtbase-${{ runner.os }}-${{ matrix.qt_arch }}-v1
+          key: qt-6.8.3-qtbase-${{ runner.os }}-${{ matrix.qt_arch }}-v2
 
       - name: Set up Python for Qt installer
         if: steps.qt-cache.outputs.cache-hit != 'true'
@@ -155,7 +157,7 @@ jobs:
             qt_out="$(cygpath -w "$qt_out")"
           fi
           python -m aqt install-qt "${{ matrix.qt_host }}" desktop 6.8.3 "${{ matrix.qt_arch }}" \
-            --archives qtbase -O "$qt_out"
+            --archives ${{ matrix.qt_archives }} -O "$qt_out"
 
       - name: Build core for UI contract test
         shell: bash
@@ -177,9 +179,11 @@ jobs:
             exit 1
           fi
           qt_root="${qt_config%/lib/cmake/Qt6/Qt6Config.cmake}"
-          if command -v cygpath >/dev/null 2>&1; then
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            echo "$(cygpath -w "$qt_root/bin")" >> "$GITHUB_PATH"
             qt_root="$(cygpath -m "$qt_root")"
           fi
+          echo "QT_PLUGIN_PATH=$qt_root/plugins" >> "$GITHUB_ENV"
           if [ "$RUNNER_OS" = "Windows" ]; then
             cmake -S ui -B build/ui -G "Visual Studio 17 2022" -A x64 -DCMAKE_PREFIX_PATH="$qt_root"
           else
@@ -286,7 +290,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ github.workspace }}/.qt
-          key: qt-6.8.3-qtbase-${{ runner.os }}-clang_64-v1
+          key: qt-6.8.3-qtbase-${{ runner.os }}-clang_64-v2
 
       - name: Set up Python for Qt installer
         if: steps.qt-cache.outputs.cache-hit != 'true'
@@ -310,6 +314,7 @@ jobs:
             exit 1
           fi
           qt_root="${qt_config%/lib/cmake/Qt6/Qt6Config.cmake}"
+          echo "QT_PLUGIN_PATH=$qt_root/plugins" >> "$GITHUB_ENV"
           cmake -S ui -B build/ui -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$qt_root"
 
       - name: Build UI
